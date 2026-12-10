@@ -2,7 +2,9 @@
 """Verify a release checksum, then exercise its UCI engine from another directory.
 
 The release is a ZIP bundle or a single-file executable; a single file is run
-alone in an empty directory and must use its built-in network.
+alone in an empty directory and must use its built-in network. --container
+runs a single file in a Docker image instead, to check it on an older Linux
+than the host.
 """
 
 from __future__ import annotations
@@ -22,6 +24,21 @@ import threading
 import time
 import zipfile
 
+START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR[] w KQkq - 0 1"
+# White's legal first moves on board A; board B is not white's partner's turn.
+START_MOVES = {f"{f}2{f}{r}" for f in "abcdefgh" for r in "34"} | {
+    "b1a3", "b1c3", "g1f3", "g1h3", "pass"}
+
+
+def command(engine: Path, container: str | None) -> list[str]:
+    """The engine run directly, or in a container image with its directory
+    mounted, to check it on an older system than the host."""
+    if not container:
+        return [str(engine)]
+    return ["docker", "run", "--rm", "-i",
+            "-v", f"{engine.parent}:/engine:ro", "-w", "/tmp", container,
+            f"/engine/{engine.name}"]
+
 
 def verify_archive(archive: Path) -> None:
     # Version numbers put dots in single-file names, so append rather than
@@ -37,7 +54,7 @@ def verify_archive(archive: Path) -> None:
 
 
 def exercise(engine: Path, backend: str, timeout: float, cwd: Path,
-             embedded: bool = False) -> dict:
+             embedded: bool = False, container: str | None = None) -> dict:
     env = os.environ.copy()
     env["HIVEMIND_COREML"] = "ane" if backend == "coreml" else "off"
     # Dependencies must come from the bundle, not the developer's library path.
@@ -47,7 +64,7 @@ def exercise(engine: Path, backend: str, timeout: float, cwd: Path,
     started = time.monotonic()
     deadline = started + timeout
     process = subprocess.Popen(
-        [str(engine)], cwd=cwd, env=env, stdin=subprocess.PIPE,
+        command(engine, container), cwd=cwd, env=env, stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
     )
 
@@ -99,6 +116,16 @@ def exercise(engine: Path, backend: str, timeout: float, cwd: Path,
             if not counts or max(counts) < 200:
                 raise RuntimeError("Search did not complete 200 nodes")
             moves.append(move)
+        # Both boards, our team white: a joint move with a legal first move
+        # on board A (or a pass) and a pass on board B.
+        send("setoption name Team value white")
+        send(f"position fen {START_FEN}|{START_FEN}")
+        send("go nodes 200")
+        move = until("bestmove ")
+        joint = re.fullmatch(r"bestmove \((\S+),(\S+)\)(?: ponder .*)?", move)
+        if not joint or joint[1] not in START_MOVES or joint[2] != "pass":
+            raise RuntimeError(f"Invalid two-board joint move: {move}")
+        moves.append(move)
         transcript = "\n".join(lines)
         markers = {
             "cpu": "(CPU) model",
@@ -126,7 +153,8 @@ def exercise(engine: Path, backend: str, timeout: float, cwd: Path,
             process.stdout.close()
 
 
-def exercise_single_file(executable: Path, backend: str, timeout: float, root: Path) -> dict:
+def exercise_single_file(executable: Path, backend: str, timeout: float, root: Path,
+                         container: str | None = None) -> dict:
     """Runs a single-file engine as a user would: alone in a directory, with
     no models or libraries beside it."""
     alone = root / "alone"
@@ -135,7 +163,7 @@ def exercise_single_file(executable: Path, backend: str, timeout: float, root: P
     shutil.copy2(executable, engine)
     engine.chmod(0o755)
     # The notices are UTF-8 whatever the console's code page.
-    licenses = subprocess.run([str(engine), "--licenses"], capture_output=True,
+    licenses = subprocess.run(command(engine, container) + ["--licenses"], capture_output=True,
                               encoding="utf-8", errors="replace", timeout=60,
                               check=True).stdout
     for required in ("Hivemind", "Fairy-Stockfish", "ONNX Runtime"):
@@ -143,7 +171,9 @@ def exercise_single_file(executable: Path, backend: str, timeout: float, root: P
             raise RuntimeError(f"--licenses does not include {required}")
     working = root / "elsewhere"
     working.mkdir()
-    report = exercise(engine, backend, timeout, working, embedded=True)
+    report = exercise(engine, backend, timeout, working, embedded=True, container=container)
+    if container:
+        report["container"] = container
     report["single_file_bytes"] = executable.stat().st_size
     return report
 
@@ -154,18 +184,23 @@ def main() -> None:
     parser.add_argument("--backend", choices=("cpu", "coreml", "tensorrt"), required=True)
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--container",
+                        help="run a single-file engine in this Docker image (e.g. debian:10)")
     args = parser.parse_args()
     archive = args.archive.resolve()
     verify_archive(archive)
     with tempfile.TemporaryDirectory(prefix="hivemind-smoke-") as temp:
         root = Path(temp)
         if not zipfile.is_zipfile(archive):
-            report = exercise_single_file(archive, args.backend, args.timeout, root)
+            report = exercise_single_file(archive, args.backend, args.timeout, root,
+                                          args.container)
             report["archive"] = archive.name
             if args.report:
                 args.report.write_text(json.dumps(report, indent=2) + "\n")
             print(json.dumps(report, indent=2))
             return
+        if args.container:
+            parser.error("--container takes a single-file engine")
         extracted = root / "bundle"
         extracted.mkdir()
         if os.name == "nt":

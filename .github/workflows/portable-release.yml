@@ -89,21 +89,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Built in manylinux_2_28 (AlmaLinux 8, glibc 2.28, GCC toolset)
+          # so the file runs on Linux distributions older than the runner.
           - os: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64
             slug: linux-x86_64
           - os: windows-2022
             slug: windows-x86_64
           - os: macos-14
             slug: macos-arm64
+          # GitHub's last Intel macOS image; the static ONNX Runtime is
+          # built natively for x86_64 there like the arm64 one.
+          - os: macos-15-intel
+            slug: macos-x86_64
     runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
     env:
       RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
       ONNXRUNTIME_VERSION: 1.29.0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
+        if: ${{ !matrix.container }}
         with:
           python-version: "3.13"
+      - name: Use the manylinux Python and GCC toolset
+        if: ${{ matrix.container }}
+        shell: bash
+        run: |
+          echo /opt/python/cp313-cp313/bin >> "$GITHUB_PATH"
+          gcc --version | head -1
+          cmake --version | head -1
       - uses: actions/download-artifact@v4
         with:
           name: portable-model
@@ -123,7 +139,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: third_party/onnxruntime-static
-          key: onnxruntime-static-${{ matrix.slug }}-${{ env.ONNXRUNTIME_VERSION }}-${{ hashFiles('engine/scripts/build_static_onnxruntime.py') }}
+          key: onnxruntime-static-${{ matrix.slug }}-${{ matrix.container && 'manylinux_2_28' || matrix.os }}-${{ env.ONNXRUNTIME_VERSION }}-${{ hashFiles('engine/scripts/build_static_onnxruntime.py') }}
       - name: Build static ONNX Runtime
         if: steps.onnxruntime-cache.outputs.cache-hit != 'true'
         shell: bash
@@ -136,6 +152,23 @@ jobs:
           python engine/scripts/package_single_file_release.py \
             --model model/hivemind.onnx \
             --name "hivemind-${RELEASE_VERSION}-${{ matrix.slug }}"
+      - name: Report the glibc the Linux file requires
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          file="dist/hivemind-${RELEASE_VERSION}-${{ matrix.slug }}"
+          objdump -p "$file" | grep NEEDED
+          floor=$(objdump -T "$file" | grep -o 'GLIBC_[0-9.]*' | sort -V | tail -1)
+          echo "Highest glibc symbol version: $floor"
+          echo "Linux single file requires $floor" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report the macOS architecture and deployment target
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          file="dist/hivemind-${RELEASE_VERSION}-${{ matrix.slug }}"
+          lipo -archs "$file"
+          otool -L "$file"
+          otool -l "$file" | grep -A4 LC_BUILD_VERSION
       - name: Smoke test the single file on CPU
         shell: bash
         run: |
@@ -144,8 +177,17 @@ jobs:
           python engine/scripts/smoke_release.py \
             "dist/hivemind-${RELEASE_VERSION}-${{ matrix.slug }}${suffix}" \
             --backend cpu --report "dist/validation-${{ matrix.slug }}-cpu.json"
+      # An Intel Mac has no Neural Engine, so the default Core ML provider
+      # runs on its CPU, as it does on this runner.
+      - name: Smoke test the default Core ML provider on Intel
+        if: matrix.slug == 'macos-x86_64'
+        shell: bash
+        run: |
+          python engine/scripts/smoke_release.py \
+            "dist/hivemind-${RELEASE_VERSION}-${{ matrix.slug }}" \
+            --backend coreml --report "dist/validation-${{ matrix.slug }}-coreml.json"
       - name: Record acceleration coverage
-        if: runner.os == 'macOS'
+        if: matrix.slug == 'macos-arm64'
         shell: bash
         run: |
           echo "Core ML / Neural Engine inference needs a physical Apple silicon Mac; hosted VM tested on CPU only." >> "$GITHUB_STEP_SUMMARY"
@@ -156,6 +198,33 @@ jobs:
             dist/hivemind-*
             dist/validation-*.json
           if-no-files-found: error
+
+  # The Linux single file again, on the oldest distributions it targets.
+  smoke-old-linux:
+    needs: build-single-file
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:10", "almalinux:8", "ubuntu:20.04"]
+    runs-on: ubuntu-24.04
+    env:
+      RELEASE_VERSION: ${{ inputs.version || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux-x86_64
+          path: dist
+      - name: Smoke test the single file in ${{ matrix.image }}
+        shell: bash
+        run: |
+          docker run --rm ${{ matrix.image }} ldd --version | head -1
+          python engine/scripts/smoke_release.py \
+            "dist/hivemind-${RELEASE_VERSION}-linux-x86_64" \
+            --backend cpu --container ${{ matrix.image }}
 
   build-tensorrt-linux:
     needs: prepare-model
@@ -310,6 +379,7 @@ jobs:
     if: github.event_name == 'push' || inputs.publish
     needs:
       - build-single-file
+      - smoke-old-linux
       - build-tensorrt-linux
       - build-tensorrt-windows
     runs-on: ubuntu-24.04
@@ -325,11 +395,11 @@ jobs:
       - name: Verify complete release asset set
         shell: bash
         run: |
-          for asset in linux-x86_64 windows-x86_64.exe macos-arm64 linux-x86_64-tensorrt.zip windows-x86_64-tensorrt.zip; do
+          for asset in linux-x86_64 windows-x86_64.exe macos-arm64 macos-x86_64 linux-x86_64-tensorrt.zip windows-x86_64-tensorrt.zip; do
             test -f "release-assets/hivemind-${RELEASE_VERSION}-${asset}"
             test -f "release-assets/hivemind-${RELEASE_VERSION}-${asset}.sha256"
           done
-          for target in linux-x86_64 windows-x86_64 macos-arm64; do
+          for target in linux-x86_64 windows-x86_64 macos-arm64 macos-x86_64; do
             test -f "release-assets/validation-${target}-cpu.json"
           done
           cd release-assets

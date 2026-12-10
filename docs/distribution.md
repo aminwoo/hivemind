@@ -10,16 +10,18 @@ are unnecessary.
 | Download | Requirements | Size / first launch |
 |---|---|---|
 | Windows (`windows-x86_64.exe`) | Windows 10/11 x86-64 | About 23 MB; easiest starting point |
-| Linux (`linux-x86_64`) | Ubuntu 24.04 x86-64 or newer (glibc 2.39+) | About 33 MB; easiest starting point |
+| Linux (`linux-x86_64`) | x86-64 Linux with glibc 2.28+ (Debian 10, Ubuntu 20.04, RHEL 8 or newer) | About 33 MB; easiest starting point |
 | macOS (`macos-arm64`) | Apple silicon M1 or newer; macOS 14+ | About 22 MB; Core ML defaults to Neural Engine |
+| macOS Intel (`macos-x86_64`) | Intel Mac; macOS 14+ | Core ML runs on the CPU (no Neural Engine) |
 | Windows TensorRT (ZIP) | Windows 10/11 x86-64; Microsoft Visual C++ 2015–2022 x64 Redistributable; NVIDIA requirements below | About 2 GB; first launch builds a GPU-specific cache |
 | Linux TensorRT (ZIP) | Ubuntu 24.04 x86-64 or newer; NVIDIA requirements below | About 2 GB; first launch builds a GPU-specific cache |
 
-The release build and CPU smoke-test baselines are pinned to Ubuntu 24.04,
-Windows Server 2022, and macOS 14 arm64. Windows 10/11 are runtime targets;
-the hosted Windows check runs on Server 2022. Other Linux distributions may
-work with compatible system runtimes, but are not covered by release CI.
-macOS 14 is the deployment target; older macOS and Intel Macs are not covered.
+The release build and CPU smoke-test baselines are pinned to manylinux_2_28
+(glibc 2.28) for Linux, Windows Server 2022, macOS 14 arm64 and macOS 15
+x86_64. The Linux file is smoke-tested again in Debian 10, AlmaLinux 8 and
+Ubuntu 20.04 containers. Windows 10/11 are runtime targets; the hosted
+Windows check runs on Server 2022. macOS 14 is the deployment target on both
+Mac architectures; older macOS is not covered.
 
 NVIDIA bundles ship TensorRT 11.1.0.106 and CUDA Runtime 13.3.29. They target
 Turing or newer GPUs (compute capability 7.5+, for example RTX 20 series and
@@ -104,11 +106,13 @@ Engine coverage. Check the release's validation section for hardware results.
 1. Update the CMake version, packaging defaults, workflow defaults, and
    `docs/releases/vVERSION.md`. Use conventional commit titles.
 2. Push the matching `vVERSION` tag. CI verifies the pinned network's SHA-256,
-   builds the three single executables (against a static ONNX Runtime built
+   builds the four single executables (against a static ONNX Runtime built
    from source by `engine/scripts/build_static_onnxruntime.py` and cached)
    and the two NVIDIA bundles on pinned OS baselines, checks checksums, and
-   runs each single executable alone in an empty directory: `--licenses` and
-   two 200-node searches on its built-in network.
+   runs each single executable alone in an empty directory: `--licenses`,
+   two 200-node searches on its built-in network and a two-board search that
+   must return a legal joint move. The Linux file is also run in older
+   distributions' containers.
 3. CI stages assets in a **draft** release. Hosted TensorRT jobs check startup
    and archive integrity; they have no NVIDIA GPU and cannot validate inference.
 4. Download the draft's ZIP and checksum on physical hardware and run:
