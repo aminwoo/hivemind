@@ -17,7 +17,7 @@ are unnecessary.
 | Linux TensorRT (ZIP) | Ubuntu 24.04 x86-64 or newer; NVIDIA requirements below | About 2 GB; first launch builds a GPU-specific cache |
 
 The release build and CPU smoke-test baselines are pinned to manylinux_2_28
-(glibc 2.28) for Linux, Windows Server 2022, macOS 14 arm64 and macOS 15
+(glibc 2.28) for Linux, Windows Server 2022, and macOS 15 on arm64 and
 x86_64. The Linux file is smoke-tested again in Debian 10, AlmaLinux 8 and
 Ubuntu 20.04 containers. Windows 10/11 are runtime targets; the hosted
 Windows check runs on Server 2022. macOS 14 is the deployment target on both

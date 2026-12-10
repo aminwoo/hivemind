@@ -96,7 +96,7 @@ jobs:
             slug: linux-x86_64
           - os: windows-2022
             slug: windows-x86_64
-          - os: macos-14
+          - os: macos-15
             slug: macos-arm64
           # GitHub's last Intel macOS image; the static ONNX Runtime is
           # built natively for x86_64 there like the arm64 one.
