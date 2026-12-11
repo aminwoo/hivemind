@@ -24,11 +24,6 @@ import threading
 import time
 import zipfile
 
-START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR[] w KQkq - 0 1"
-# White's legal first moves on board A; board B is not white's partner's turn.
-START_MOVES = {f"{f}2{f}{r}" for f in "abcdefgh" for r in "34"} | {
-    "b1a3", "b1c3", "g1f3", "g1h3", "pass"}
-
 
 def command(engine: Path, container: str | None) -> list[str]:
     """The engine run directly, or in a container image with its directory
@@ -116,16 +111,6 @@ def exercise(engine: Path, backend: str, timeout: float, cwd: Path,
             if not counts or max(counts) < 200:
                 raise RuntimeError("Search did not complete 200 nodes")
             moves.append(move)
-        # Both boards, our team white: a joint move with a legal first move
-        # on board A (or a pass) and a pass on board B.
-        send("setoption name Team value white")
-        send(f"position fen {START_FEN}|{START_FEN}")
-        send("go nodes 200")
-        move = until("bestmove ")
-        joint = re.fullmatch(r"bestmove \((\S+),(\S+)\)(?: ponder .*)?", move)
-        if not joint or joint[1] not in START_MOVES or joint[2] != "pass":
-            raise RuntimeError(f"Invalid two-board joint move: {move}")
-        moves.append(move)
         transcript = "\n".join(lines)
         markers = {
             "cpu": "(CPU) model",

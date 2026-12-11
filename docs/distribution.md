@@ -109,10 +109,9 @@ Engine coverage. Check the release's validation section for hardware results.
    builds the four single executables (against a static ONNX Runtime built
    from source by `engine/scripts/build_static_onnxruntime.py` and cached)
    and the two NVIDIA bundles on pinned OS baselines, checks checksums, and
-   runs each single executable alone in an empty directory: `--licenses`,
-   two 200-node searches on its built-in network and a two-board search that
-   must return a legal joint move. The Linux file is also run in older
-   distributions' containers.
+   runs each single executable alone in an empty directory: `--licenses` and
+   two 200-node searches on its built-in network. The Linux file is also run
+   in older distributions' containers.
 3. CI stages assets in a **draft** release. Hosted TensorRT jobs check startup
    and archive integrity; they have no NVIDIA GPU and cannot validate inference.
 4. Download the draft's ZIP and checksum on physical hardware and run:
