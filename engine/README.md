@@ -469,5 +469,7 @@ is embedded.
 
 Tagged builds create the single executables and TensorRT bundles for
 Linux/Windows through `.github/workflows/portable-release.yml`, which caches
-the static ONNX Runtime. Assets are staged in a draft release for hardware
+the static ONNX Runtime. The Linux executable is built in a manylinux_2_28
+container, so it needs only glibc 2.28; the Intel Mac executable is built
+natively on GitHub's x86_64 macOS runner. Assets are staged in a draft release for hardware
 validation before publication; see the [release process](../docs/distribution.md#release-process).
