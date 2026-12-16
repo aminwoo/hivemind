@@ -52,8 +52,8 @@ for commands; it does not open a graphical board. Bughouse requires a
 frontend that understands two-board positions and Hivemind's joint moves.
 `--licenses` prints the licenses of Hivemind and the software it includes.
 
-The single executables run the network on the CPU (on a Mac, on the Neural
-Engine through Core ML) and are the easiest start. NVIDIA bundles include
+The single executables run the network on the CPU (on Apple silicon, on the
+Neural Engine through Core ML) and are the easiest start. NVIDIA bundles include
 TensorRT 11.1 and CUDA Runtime 13.3; use a Turing or newer GPU (compute
 capability 7.5+, such as RTX 20 series+) and driver R580 or newer. R610+ is
 recommended for the CUDA 13.3 baseline. No separate CUDA or TensorRT

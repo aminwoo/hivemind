@@ -118,7 +118,8 @@ cmake --build engine/build-ort -j "$(sysctl -n hw.ncpu)"
 ./engine/build-ort/hivemind --model engine/models/twin-s-clock-coreml.onnx
 ```
 
-The engine then reports `info string backend ONNX Runtime (Core ML Neural Engine)`.
+The engine then reports `info string backend ONNX Runtime (Core ML Neural Engine)`
+(`Core ML CPU` on an Intel Mac, which has no Neural Engine).
 `-DBUILD_TESTING=OFF` skips the C++ tests, which have not been built on
 macOS.
 

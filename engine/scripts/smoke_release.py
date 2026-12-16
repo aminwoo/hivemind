@@ -112,9 +112,11 @@ def exercise(engine: Path, backend: str, timeout: float, cwd: Path,
                 raise RuntimeError("Search did not complete 200 nodes")
             moves.append(move)
         transcript = "\n".join(lines)
+        # The engine names the hardware Core ML has: no Neural Engine on Intel.
+        coreml_label = "CPU" if platform.machine() == "x86_64" else "Neural Engine"
         markers = {
             "cpu": "(CPU) model",
-            "coreml": "(Core ML Neural Engine) model",
+            "coreml": f"(Core ML {coreml_label}) model",
             "tensorrt": "loaded TensorRT engine:",
         }
         if markers[backend].lower() not in transcript.lower():

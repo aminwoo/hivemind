@@ -12,7 +12,7 @@ are unnecessary.
 | Windows (`windows-x86_64.exe`) | Windows 10/11 x86-64 | About 23 MB; easiest starting point |
 | Linux (`linux-x86_64`) | x86-64 Linux with glibc 2.28+ (Debian 10, Ubuntu 20.04, RHEL 8 or newer) | About 33 MB; easiest starting point |
 | macOS (`macos-arm64`) | Apple silicon M1 or newer; macOS 14+ | About 22 MB; Core ML defaults to Neural Engine |
-| macOS Intel (`macos-x86_64`) | Intel Mac; macOS 14+ | Core ML runs on the CPU (no Neural Engine) |
+| macOS Intel (`macos-x86_64`) | Intel Mac; macOS 14+ | About 25 MB; Core ML runs on the CPU (no Neural Engine) |
 | Windows TensorRT (ZIP) | Windows 10/11 x86-64; Microsoft Visual C++ 2015–2022 x64 Redistributable; NVIDIA requirements below | About 2 GB; first launch builds a GPU-specific cache |
 | Linux TensorRT (ZIP) | Ubuntu 24.04 x86-64 or newer; NVIDIA requirements below | About 2 GB; first launch builds a GPU-specific cache |
 
@@ -46,10 +46,16 @@ On Linux:
 sha256sum -c hivemind-vX.Y.Z-linux-x86_64.sha256
 ```
 
-On macOS:
+On a Mac with Apple silicon:
 
 ```bash
 shasum -a 256 -c hivemind-vX.Y.Z-macos-arm64.sha256
+```
+
+On an Intel Mac:
+
+```bash
+shasum -a 256 -c hivemind-vX.Y.Z-macos-x86_64.sha256
 ```
 
 On Windows PowerShell, compare the hash to the first value in the checksum file:
@@ -85,9 +91,14 @@ versions, so share the ZIP rather than a cache built on another machine.
 
 ## macOS launch
 
+Use the `macos-arm64` file on Apple silicon (M1 or newer) and the
+`macos-x86_64` file on an Intel Mac; `uname -m` prints `arm64` or `x86_64`.
+
 Current official downloads are not Developer ID signed or notarized. After
 verifying the download, open Terminal in its folder, and if Gatekeeper blocks
-execution run:
+execution run the commands for your Mac.
+
+Apple silicon:
 
 ```bash
 chmod +x hivemind-vX.Y.Z-macos-arm64
@@ -95,11 +106,27 @@ xattr -d com.apple.quarantine hivemind-vX.Y.Z-macos-arm64
 ./hivemind-vX.Y.Z-macos-arm64
 ```
 
-The engine runs the network on the Neural Engine through Core ML. `HIVEMIND_COREML=gpu`
-selects GPU, `all` allows both, and `off` forces CPU. The engine reports its
-selected provider and warns if Core ML initialization falls back to CPU.
-Hosted macOS CI checks CPU execution; it does not establish physical Neural
-Engine coverage. Check the release's validation section for hardware results.
+Intel Mac:
+
+```bash
+chmod +x hivemind-vX.Y.Z-macos-x86_64
+xattr -d com.apple.quarantine hivemind-vX.Y.Z-macos-x86_64
+./hivemind-vX.Y.Z-macos-x86_64
+```
+
+Both files run the network through Core ML by default:
+
+- **Apple silicon:** on the Neural Engine. `HIVEMIND_COREML=gpu` selects the
+  GPU, `all` allows both, and `off` forces the CPU without Core ML.
+- **Intel Mac:** on the CPU, because there is no Neural Engine; the engine
+  reports `Core ML CPU`. `HIVEMIND_COREML=off` runs on the CPU without Core ML.
+  `gpu` and `all` let Core ML use the Mac's GPU, but are untested on Intel.
+
+The engine reports its selected provider and warns if Core ML initialization
+falls back to the CPU. Hosted CI checks CPU execution on both architectures and
+the default Core ML setting on Intel; it does not establish physical Neural
+Engine or GPU coverage. Check the release's validation section for hardware
+results.
 
 ## Release process
 
