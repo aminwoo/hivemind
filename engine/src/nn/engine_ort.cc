@@ -54,6 +54,16 @@ struct CoreMLUnits {
     const char* label = "";
 };
 
+// Intel Macs have no Neural Engine, so Core ML runs the units that name it on
+// the rest of the machine; the labels say what is really there.
+#if defined(__x86_64__)
+constexpr const char* ANE_LABEL = "CPU";
+constexpr const char* ALL_LABEL = "GPU and CPU";
+#else
+constexpr const char* ANE_LABEL = "Neural Engine";
+constexpr const char* ALL_LABEL = "GPU and Neural Engine";
+#endif
+
 CoreMLUnits coreml_units() {
     const auto providers = Ort::GetAvailableProviders();
     if (std::find(providers.begin(), providers.end(),
@@ -65,13 +75,13 @@ CoreMLUnits coreml_units() {
     // search's batch size: 37k nps against 23k on an M5 at batch 8.
     const std::string choice = lowered(env && *env ? env : "ane");
     if (choice == "off" || choice == "cpu" || choice == "0") return {};
-    if (choice == "all") return {"ALL", "GPU and Neural Engine"};
+    if (choice == "all") return {"ALL", ALL_LABEL};
     if (choice == "gpu") return {"CPUAndGPU", "GPU"};
     if (choice != "ane") {
         std::cout << "info string warning unknown HIVEMIND_COREML value '"
                   << choice << "'; using ane" << std::endl;
     }
-    return {"CPUAndNeuralEngine", "Neural Engine"};
+    return {"CPUAndNeuralEngine", ANE_LABEL};
 }
 
 /// A session on the model file, or on the network compiled into the

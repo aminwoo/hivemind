@@ -118,7 +118,8 @@ cmake --build engine/build-ort -j "$(sysctl -n hw.ncpu)"
 ./engine/build-ort/hivemind --model engine/models/twin-s-clock-coreml.onnx
 ```
 
-The engine then reports `info string backend ONNX Runtime (Core ML Neural Engine)`.
+The engine then reports `info string backend ONNX Runtime (Core ML Neural Engine)`
+(`Core ML CPU` on an Intel Mac, which has no Neural Engine).
 `-DBUILD_TESTING=OFF` skips the C++ tests, which have not been built on
 macOS.
 
@@ -469,5 +470,7 @@ is embedded.
 
 Tagged builds create the single executables and TensorRT bundles for
 Linux/Windows through `.github/workflows/portable-release.yml`, which caches
-the static ONNX Runtime. Assets are staged in a draft release for hardware
+the static ONNX Runtime. The Linux executable is built in a manylinux_2_28
+container, so it needs only glibc 2.28; the Intel Mac executable is built
+natively on GitHub's x86_64 macOS runner. Assets are staged in a draft release for hardware
 validation before publication; see the [release process](../docs/distribution.md#release-process).

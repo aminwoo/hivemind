@@ -10,16 +10,18 @@ are unnecessary.
 | Download | Requirements | Size / first launch |
 |---|---|---|
 | Windows (`windows-x86_64.exe`) | Windows 10/11 x86-64 | About 23 MB; easiest starting point |
-| Linux (`linux-x86_64`) | Ubuntu 24.04 x86-64 or newer (glibc 2.39+) | About 33 MB; easiest starting point |
+| Linux (`linux-x86_64`) | x86-64 Linux with glibc 2.28+ (Debian 10, Ubuntu 20.04, RHEL 8 or newer) | About 33 MB; easiest starting point |
 | macOS (`macos-arm64`) | Apple silicon M1 or newer; macOS 14+ | About 22 MB; Core ML defaults to Neural Engine |
+| macOS Intel (`macos-x86_64`) | Intel Mac; macOS 14+ | About 25 MB; Core ML runs on the CPU (no Neural Engine) |
 | Windows TensorRT (ZIP) | Windows 10/11 x86-64; Microsoft Visual C++ 2015–2022 x64 Redistributable; NVIDIA requirements below | About 2 GB; first launch builds a GPU-specific cache |
 | Linux TensorRT (ZIP) | Ubuntu 24.04 x86-64 or newer; NVIDIA requirements below | About 2 GB; first launch builds a GPU-specific cache |
 
-The release build and CPU smoke-test baselines are pinned to Ubuntu 24.04,
-Windows Server 2022, and macOS 14 arm64. Windows 10/11 are runtime targets;
-the hosted Windows check runs on Server 2022. Other Linux distributions may
-work with compatible system runtimes, but are not covered by release CI.
-macOS 14 is the deployment target; older macOS and Intel Macs are not covered.
+The release build and CPU smoke-test baselines are pinned to manylinux_2_28
+(glibc 2.28) for Linux, Windows Server 2022, and macOS 15 on arm64 and
+x86_64. The Linux file is smoke-tested again in Debian 10, AlmaLinux 8 and
+Ubuntu 20.04 containers. Windows 10/11 are runtime targets; the hosted
+Windows check runs on Server 2022. macOS 14 is the deployment target on both
+Mac architectures; older macOS is not covered.
 
 NVIDIA bundles ship TensorRT 11.1.0.106 and CUDA Runtime 13.3.29. They target
 Turing or newer GPUs (compute capability 7.5+, for example RTX 20 series and
@@ -44,10 +46,16 @@ On Linux:
 sha256sum -c hivemind-vX.Y.Z-linux-x86_64.sha256
 ```
 
-On macOS:
+On a Mac with Apple silicon:
 
 ```bash
 shasum -a 256 -c hivemind-vX.Y.Z-macos-arm64.sha256
+```
+
+On an Intel Mac:
+
+```bash
+shasum -a 256 -c hivemind-vX.Y.Z-macos-x86_64.sha256
 ```
 
 On Windows PowerShell, compare the hash to the first value in the checksum file:
@@ -83,9 +91,14 @@ versions, so share the ZIP rather than a cache built on another machine.
 
 ## macOS launch
 
+Use the `macos-arm64` file on Apple silicon (M1 or newer) and the
+`macos-x86_64` file on an Intel Mac; `uname -m` prints `arm64` or `x86_64`.
+
 Current official downloads are not Developer ID signed or notarized. After
 verifying the download, open Terminal in its folder, and if Gatekeeper blocks
-execution run:
+execution run the commands for your Mac.
+
+Apple silicon:
 
 ```bash
 chmod +x hivemind-vX.Y.Z-macos-arm64
@@ -93,22 +106,39 @@ xattr -d com.apple.quarantine hivemind-vX.Y.Z-macos-arm64
 ./hivemind-vX.Y.Z-macos-arm64
 ```
 
-The engine runs the network on the Neural Engine through Core ML. `HIVEMIND_COREML=gpu`
-selects GPU, `all` allows both, and `off` forces CPU. The engine reports its
-selected provider and warns if Core ML initialization falls back to CPU.
-Hosted macOS CI checks CPU execution; it does not establish physical Neural
-Engine coverage. Check the release's validation section for hardware results.
+Intel Mac:
+
+```bash
+chmod +x hivemind-vX.Y.Z-macos-x86_64
+xattr -d com.apple.quarantine hivemind-vX.Y.Z-macos-x86_64
+./hivemind-vX.Y.Z-macos-x86_64
+```
+
+Both files run the network through Core ML by default:
+
+- **Apple silicon:** on the Neural Engine. `HIVEMIND_COREML=gpu` selects the
+  GPU, `all` allows both, and `off` forces the CPU without Core ML.
+- **Intel Mac:** on the CPU, because there is no Neural Engine; the engine
+  reports `Core ML CPU`. `HIVEMIND_COREML=off` runs on the CPU without Core ML.
+  `gpu` and `all` let Core ML use the Mac's GPU, but are untested on Intel.
+
+The engine reports its selected provider and warns if Core ML initialization
+falls back to the CPU. Hosted CI checks CPU execution on both architectures and
+the default Core ML setting on Intel; it does not establish physical Neural
+Engine or GPU coverage. Check the release's validation section for hardware
+results.
 
 ## Release process
 
 1. Update the CMake version, packaging defaults, workflow defaults, and
    `docs/releases/vVERSION.md`. Use conventional commit titles.
 2. Push the matching `vVERSION` tag. CI verifies the pinned network's SHA-256,
-   builds the three single executables (against a static ONNX Runtime built
+   builds the four single executables (against a static ONNX Runtime built
    from source by `engine/scripts/build_static_onnxruntime.py` and cached)
    and the two NVIDIA bundles on pinned OS baselines, checks checksums, and
    runs each single executable alone in an empty directory: `--licenses` and
-   two 200-node searches on its built-in network.
+   two 200-node searches on its built-in network. The Linux file is also run
+   in older distributions' containers.
 3. CI stages assets in a **draft** release. Hosted TensorRT jobs check startup
    and archive integrity; they have no NVIDIA GPU and cannot validate inference.
 4. Download the draft's ZIP and checksum on physical hardware and run:

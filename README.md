@@ -34,8 +34,9 @@ inference runtime built in; nothing else needs downloading or installing.
 | Your computer | Download | Approximate size |
 |---|---|---|
 | Windows x86-64 | `hivemind-vX.Y.Z-windows-x86_64.exe` | 23 MB |
-| Linux x86-64 (Ubuntu 24.04+ or similar) | `hivemind-vX.Y.Z-linux-x86_64` | 33 MB |
+| Linux x86-64 (glibc 2.28+: Debian 10, Ubuntu 20.04, RHEL 8 or newer) | `hivemind-vX.Y.Z-linux-x86_64` | 33 MB |
 | Apple silicon, macOS 14+ | `hivemind-vX.Y.Z-macos-arm64` | 22 MB |
+| Intel Mac, macOS 14+ | `hivemind-vX.Y.Z-macos-x86_64` | 25 MB |
 | Windows x86-64, NVIDIA GPU | `hivemind-vX.Y.Z-windows-x86_64-tensorrt.zip` | 2 GB |
 | Linux x86-64, NVIDIA GPU | `hivemind-vX.Y.Z-linux-x86_64-tensorrt.zip` | 2 GB |
 
@@ -51,8 +52,8 @@ for commands; it does not open a graphical board. Bughouse requires a
 frontend that understands two-board positions and Hivemind's joint moves.
 `--licenses` prints the licenses of Hivemind and the software it includes.
 
-The single executables run the network on the CPU (on a Mac, on the Neural
-Engine through Core ML) and are the easiest start. NVIDIA bundles include
+The single executables run the network on the CPU (on Apple silicon, on the
+Neural Engine through Core ML) and are the easiest start. NVIDIA bundles include
 TensorRT 11.1 and CUDA Runtime 13.3; use a Turing or newer GPU (compute
 capability 7.5+, such as RTX 20 series+) and driver R580 or newer. R610+ is
 recommended for the CUDA 13.3 baseline. No separate CUDA or TensorRT
