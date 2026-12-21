@@ -169,6 +169,9 @@ if(HIVEMIND_BACKEND STREQUAL "tensorrt")
     set(CMAKE_INSTALL_RPATH "${TensorRT_DIR}/lib;${CUDA_TOOLKIT_ROOT_DIR}/lib64;${CUDA_TOOLKIT_ROOT_DIR}/lib")
 elseif(HIVEMIND_BACKEND STREQUAL "onnxruntime")
     list(APPEND LIB_SOURCES src/nn/engine_ort.cc)
+    # It includes windows.h on Windows, whose macros must not reach other
+    # sources in a unity batch.
+    set_source_files_properties(src/nn/engine_ort.cc PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 
     # Prefer a vendored runtime (third_party/onnxruntime), fall back to the system.
     if(NOT ONNXRuntime_ROOT)

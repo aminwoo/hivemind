@@ -14,18 +14,28 @@
 // provider when the runtime has it; HIVEMIND_COREML selects the compute units
 // (ane, gpu, all) or turns it off. Networks should first go through
 // engine/scripts/convert_onnx_coreml.py, or Core ML runs them in pieces.
+//
+// On Linux and Windows the network runs on an Intel GPU when the OpenVINO
+// provider plugin (tools/fetch_openvino.py) is installed; HIVEMIND_OPENVINO
+// selects the device (gpu, npu, cpu) or turns it off.
 
 #include "nn/engine.h"
 
 #include <onnxruntime_cxx_api.h>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <future>
+#include <mutex>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -113,9 +123,11 @@ std::string batch_dimension_name(const std::filesystem::path& model) {
     return symbols[0];
 }
 
-std::vector<std::unique_ptr<Ort::Session>> coreml_sessions(
-    const Ort::SessionOptions& cpuOptions, const std::filesystem::path& model,
-    const CoreMLUnits& coreml, int batchSize, int count) {
+/// Session options for a provider that runs the network off the CPU, at the
+/// one batch size the search uses.
+Ort::SessionOptions accelerator_options(const Ort::SessionOptions& cpuOptions,
+                                        const std::filesystem::path& model,
+                                        int batchSize) {
     Ort::SessionOptions options = cpuOptions.Clone();
     // The CPU only casts the input and outputs here. A one-thread pool keeps
     // idle spinning workers from taking thermal headroom from the GPU and
@@ -126,16 +138,15 @@ std::vector<std::unique_ptr<Ort::Session>> coreml_sessions(
         Ort::ThrowOnError(Ort::GetApi().AddFreeDimensionOverrideByName(
             options, batchName.c_str(), batchSize));
     }
-    options.AppendExecutionProvider("CoreML", {
-        {"ModelFormat", "MLProgram"},
-        {"MLComputeUnits", coreml.units},
-        {"RequireStaticInputShapes", "1"},
-        {"SpecializationStrategy", "FastPrediction"},
-    });
+    return options;
+}
 
-    // ORT serialises predictions on one Core ML model, so each search worker
-    // gets its own. Their batches then overlap on the GPU the way TensorRT's
-    // per-worker execution contexts do.
+/// One session per search worker. ORT serialises predictions on one
+/// accelerator session, so with their own the workers' batches overlap on the
+/// device the way TensorRT's per-worker execution contexts do.
+std::vector<std::unique_ptr<Ort::Session>> worker_sessions(
+    const Ort::SessionOptions& options, const std::filesystem::path& model,
+    int count) {
     std::vector<std::future<std::unique_ptr<Ort::Session>>> pending;
     for (int i = 0; i < count; ++i) {
         pending.push_back(std::async(std::launch::async, [&options, &model] {
@@ -145,6 +156,124 @@ std::vector<std::unique_ptr<Ort::Session>> coreml_sessions(
     std::vector<std::unique_ptr<Ort::Session>> sessions;
     for (auto& session : pending) sessions.push_back(session.get());
     return sessions;
+}
+
+std::vector<std::unique_ptr<Ort::Session>> coreml_sessions(
+    const Ort::SessionOptions& cpuOptions, const std::filesystem::path& model,
+    const CoreMLUnits& coreml, int batchSize, int count) {
+    Ort::SessionOptions options = accelerator_options(cpuOptions, model, batchSize);
+    options.AppendExecutionProvider("CoreML", {
+        {"ModelFormat", "MLProgram"},
+        {"MLComputeUnits", coreml.units},
+        {"RequireStaticInputShapes", "1"},
+        {"SpecializationStrategy", "FastPrediction"},
+    });
+    return worker_sessions(options, model, count);
+}
+
+std::filesystem::path executable_directory() {
+#if defined(_WIN32)
+    std::array<wchar_t, 32768> path{};
+    const DWORD length = GetModuleFileNameW(
+        nullptr, path.data(), static_cast<DWORD>(path.size()));
+    if (length == 0 || length == path.size()) return {};
+    return std::filesystem::path(path.data()).parent_path();
+#elif defined(__linux__)
+    std::error_code error;
+    return std::filesystem::read_symlink("/proc/self/exe", error).parent_path();
+#else
+    return {};
+#endif
+}
+
+/// The OpenVINO provider plugin: HIVEMIND_OPENVINO_LIBRARY, or the library in
+/// an `openvino` folder beside the executable, or the one
+/// tools/fetch_openvino.py put in this checkout. Empty when there is none.
+/// Always absolute: ORT looks for a relative path beside its own library.
+std::filesystem::path openvino_library() {
+    std::error_code error;
+    if (const char* env = std::getenv("HIVEMIND_OPENVINO_LIBRARY"); env && *env) {
+        return std::filesystem::absolute(env, error);
+    }
+#if defined(_WIN32)
+    const char* name = "onnxruntime_providers_openvino_plugin.dll";
+#else
+    const char* name = "libonnxruntime_providers_openvino_plugin.so";
+#endif
+    const std::filesystem::path directory = executable_directory();
+    if (directory.empty()) return {};
+    // A checkout builds in engine/build-*, and Visual Studio one level below.
+    for (const char* folder : {"openvino", "../../third_party/openvino",
+                               "../../../third_party/openvino"}) {
+        const auto library = (directory / folder / name).lexically_normal();
+        if (std::filesystem::exists(library, error)) return library;
+    }
+    return {};
+}
+
+std::string metadata_value(const Ort::ConstEpDevice& device, const char* key) {
+    const char* value = device.EpMetadata().GetValue(key);
+    return value ? value : "";
+}
+
+/// The device HIVEMIND_OPENVINO asks for: `gpu`, `npu` or `cpu`. OpenVINO
+/// numbers them when there are several (`gpu.1`), and plain `gpu` then prefers
+/// a discrete GPU to the one in the processor. `names` lists what it found.
+Ort::ConstEpDevice openvino_device(const std::string& choice, std::string& names) {
+    static constexpr const char* PROVIDER = "OpenVINOExecutionProvider";
+    Ort::ConstEpDevice found{nullptr};
+    for (const Ort::ConstEpDevice& device : ort_env().GetEpDevices()) {
+        // The plugin also lists each device again under its AUTO scheduler.
+        if (std::strcmp(device.EpName(), PROVIDER) != 0) continue;
+        const std::string name = lowered(metadata_value(device, "ov_device"));
+        names += (names.empty() ? "" : ", ") + name;
+        if (name == choice) return device;
+        if (!name.starts_with(choice + ".")) continue;
+        if (!found || (metadata_value(device, "DEVICE_TYPE") == "discrete"
+                       && metadata_value(found, "DEVICE_TYPE") != "discrete")) {
+            found = device;
+        }
+    }
+    return found;
+}
+
+/// Sessions on an OpenVINO device, with its name in `label`; none when the
+/// plugin is not installed, is turned off, or finds no such device.
+std::vector<std::unique_ptr<Ort::Session>> openvino_sessions(
+    const Ort::SessionOptions& cpuOptions, const std::filesystem::path& model,
+    int batchSize, int count, std::string& label) {
+    const char* env = std::getenv("HIVEMIND_OPENVINO");
+    const std::string choice = lowered(env && *env ? env : "gpu");
+    if (choice == "off" || choice == "0") return {};
+    const std::filesystem::path library = openvino_library();
+    if (library.empty()) {
+        if (env && *env) {
+            std::cout << "info string warning the OpenVINO plugin is not "
+                         "installed (tools/fetch_openvino.py); using the CPU"
+                      << std::endl;
+        }
+        return {};
+    }
+    // Registered once per process; every engine shares the environment.
+    static const bool registered = [&library] {
+        ort_env().RegisterExecutionProviderLibrary("openvino", library.native());
+        return true;
+    }();
+    (void)registered;
+
+    std::string names;
+    const Ort::ConstEpDevice device = openvino_device(choice, names);
+    if (!device) {
+        std::cout << "info string warning OpenVINO found no device '" << choice
+                  << "' (found: " << names << "); using the CPU. Intel GPUs "
+                     "need Intel's OpenCL driver" << std::endl;
+        return {};
+    }
+    Ort::SessionOptions options = accelerator_options(cpuOptions, model, batchSize);
+    options.AppendExecutionProvider_V2(
+        ort_env(), {device}, std::unordered_map<std::string, std::string>{});
+    label = metadata_value(device, "FULL_DEVICE_NAME");
+    return worker_sessions(options, model, count);
 }
 
 // The exported graph names its heads differently across training runs
@@ -179,11 +308,33 @@ struct Engine::OrtState {
     };
 
     Ort::SessionOptions options;
-    // One shared session on the CPU, one per worker on Core ML.
+    // One shared session on the CPU, one per worker on Core ML and OpenVINO.
     std::vector<std::unique_ptr<Ort::Session>> sessions;
     std::string provider = "CPU";
     Ort::MemoryInfo memoryInfo =
         Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+
+    // Where every batch goes once an accelerator has failed: a GPU reset
+    // loses its sessions for good, and a search that cannot evaluate forfeits.
+    std::filesystem::path modelPath;
+    std::unique_ptr<Ort::Session> fallback;
+    std::atomic<Ort::Session*> fallbackReady{nullptr};
+    std::mutex fallbackMutex;
+
+    /// The CPU session that takes over from a failed accelerator, made on the
+    /// first failure; null when the network was on the CPU already.
+    Ort::Session* fall_back(const char* error) {
+        if (provider == "CPU") return nullptr;
+        const std::lock_guard lock(fallbackMutex);
+        if (!fallback) {
+            std::cout << "info string warning " << provider
+                      << " failed, using the CPU from here on: " << error
+                      << std::endl;
+            fallback = make_session(modelPath, options);
+            fallbackReady.store(fallback.get(), std::memory_order_release);
+        }
+        return fallback.get();
+    }
 
     std::vector<Worker> workers;
 
@@ -240,6 +391,7 @@ bool Engine::loadNetwork(const std::string& onnxFile,
         state.options.SetExecutionMode(ORT_SEQUENTIAL);
 
         const std::filesystem::path modelPath(onnxFile);
+        state.modelPath = modelPath;
         const int workerCount = std::max(1, SearchParams::NUM_SEARCH_THREADS);
         const CoreMLUnits coreml = coreml_units();
         if (coreml.units) {
@@ -254,11 +406,25 @@ bool Engine::loadNetwork(const std::string& onnxFile,
                 state.sessions.clear();
             }
         }
-        if (state.sessions.empty()) {
+        const bool onCoreML = !state.sessions.empty();
+        if (!onCoreML) {
+            try {
+                std::string device;
+                state.sessions = openvino_sessions(state.options, modelPath,
+                                                   m_batchSize, workerCount, device);
+                state.provider = "OpenVINO " + device;
+            } catch (const Ort::Exception& e) {
+                std::cout << "info string warning OpenVINO failed to load the "
+                             "network, using the CPU: "
+                          << e.what() << std::endl;
+                state.sessions.clear();
+            }
+        }
+        const bool onCPU = state.sessions.empty();
+        if (onCPU) {
             state.sessions.push_back(make_session(modelPath, state.options));
             state.provider = "CPU";
         }
-        const bool onCoreML = state.provider != "CPU";
         const Ort::Session& session = *state.sessions.front();
 
         Ort::AllocatorWithDefaultOptions allocator;
@@ -312,7 +478,7 @@ bool Engine::loadNetwork(const std::string& onnxFile,
                       << " for a network from before the clock planes)" << std::endl;
             return false;
         }
-        if (state.usesFp16 && !onCoreML) {
+        if (state.usesFp16 && onCPU) {
             std::cout
                 << "info string warning FP16 inference is usually slow on CPU; "
                    "convert the model with engine/scripts/convert_onnx_fp32.py"
@@ -414,7 +580,7 @@ bool Engine::loadNetwork(const std::string& onnxFile,
                   << state.sessions.size() << " precision "
                   << (state.usesFp16 ? "fp16" : "fp32")
                   << " intra-op threads "
-                  << (onCoreML ? std::string("1")
+                  << (!onCPU ? std::string("1")
                       : intraOp == 0 ? std::string("auto")
                                      : std::to_string(intraOp))
                   << std::endl;
@@ -477,9 +643,22 @@ bool Engine::enqueueInferenceHalf(const __half* obs, size_t workerIndex) {
                     worker.inputFloat.size(), shape.data(), shape.size());
             }
 
-            outputs = worker.session->Run(
-                Ort::RunOptions{nullptr}, state.inputNames.data(), &input, 1,
-                state.outputNames.data(), state.outputNames.size());
+            const auto run = [&](Ort::Session& session) {
+                outputs = session.Run(
+                    Ort::RunOptions{nullptr}, state.inputNames.data(), &input, 1,
+                    state.outputNames.data(), state.outputNames.size());
+            };
+            if (auto* fallback = state.fallbackReady.load(std::memory_order_acquire)) {
+                run(*fallback);
+                return true;
+            }
+            try {
+                run(*worker.session);
+            } catch (const Ort::Exception& e) {
+                Ort::Session* fallback = state.fall_back(e.what());
+                if (!fallback) throw;
+                run(*fallback);
+            }
             return true;
         } catch (const Ort::Exception& e) {
             std::cerr << "ONNX Runtime inference failed: " << e.what()

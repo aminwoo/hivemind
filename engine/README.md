@@ -47,7 +47,7 @@ The engine builds against either of two backends, selected with
 | -------------------- | ------------------------------------- | ---------------------------------------------- |
 | Requires             | CUDA 13+, TensorRT 10.14+, NVIDIA GPU | ONNX Runtime                                   |
 | Platforms            | Linux / Windows + NVIDIA              | Linux / macOS / Windows                        |
-| Runs the network on  | NVIDIA GPU                            | CPU; Apple GPU through Core ML on macOS        |
+| Runs the network on  | NVIDIA GPU                            | CPU; Apple GPU through Core ML on macOS; Intel GPU through OpenVINO |
 | Precision            | FP16                                  | CPU: FP32 recommended; Core ML: FP16 network   |
 | Redistributable size | ~2 GB                                 | ~85 MB uncompressed                            |
 
@@ -150,6 +150,40 @@ search's nps instead:
 
 The GPU may also prefer larger batches than the default of 8; try
 `--batch-size 16` and `32`.
+
+### Running on an Intel GPU (Linux, Windows)
+
+The same build runs the network on an Intel GPU, integrated or discrete, once
+the OpenVINO plugin for ONNX Runtime is there. The engine loads it at run
+time, so nothing needs rebuilding:
+
+```bash
+python3 tools/fetch_openvino.py             # ~53 MB on Linux, into third_party/
+./engine/build-ort/hivemind --model model-fp32.onnx
+```
+
+The GPU also needs Intel's OpenCL driver: `intel-opencl-icd` on Debian and
+Ubuntu, `intel-opencl` on Fedora; on Windows it comes with the graphics
+driver. Use the FP32 network, as on the CPU; OpenVINO runs it in FP16 on the
+GPU. The engine then reports `info string backend ONNX Runtime (OpenVINO
+<device name>)`, and uses the CPU, with a warning, when it finds no Intel GPU.
+
+An engine built elsewhere looks for the plugin in a folder named `openvino`
+beside the executable (`tools/fetch_openvino.py --target <folder>/openvino`),
+and `HIVEMIND_OPENVINO_LIBRARY` names the library directly. `HIVEMIND_OPENVINO`
+selects the device: `gpu` (the default; the discrete one when there are two,
+or `gpu.0` and `gpu.1` to choose), `npu` (untested), `cpu` (slower than ONNX
+Runtime's own CPU provider where measured), or `off`.
+
+On a Core Ultra 7 165H, 1.5 s searches of four positions reached 530-1,130
+nodes on the CPU and 4,100-5,300 on its integrated Arc GPU at the default
+batch of 8. Larger batches reached more, 8,200-10,900 at `--batch-size 32`;
+whether they also play better has not been measured.
+
+If the GPU fails during a search, the engine prints a warning, repeats the
+batch on the CPU and stays there until it is restarted. One such failure was
+seen in testing: after about 72,000 batches Linux's i915 driver reported a GPU
+hang and reset the engine's context.
 
 ### Building the TensorRT backend
 
