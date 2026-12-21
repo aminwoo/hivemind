@@ -180,10 +180,11 @@ nodes on the CPU and 4,100-5,300 on its integrated Arc GPU at the default
 batch of 8. Larger batches reached more, 8,200-10,900 at `--batch-size 32`;
 whether they also play better has not been measured.
 
-If the GPU fails during a search, the engine prints a warning, repeats the
-batch on the CPU and stays there until it is restarted. One such failure was
-seen in testing: after about 72,000 batches Linux's i915 driver reported a GPU
-hang and reset the engine's context.
+This is experimental. On the one machine tested, a Meteor Lake laptop on Linux,
+the i915 driver reported a GPU hang after 2 to 8 minutes of continuous search
+and reset the engine's context. When the GPU fails during a search, the engine
+prints a warning, repeats the batch on the CPU and stays there until it is
+restarted.
 
 ### Building the TensorRT backend
 
