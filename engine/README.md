@@ -154,9 +154,9 @@ The GPU may also prefer larger batches than the default of 8; try
 ### Running on an Intel GPU (Linux, Windows)
 
 **Experimental, and off by default.** On the one machine tested, a Meteor Lake
-laptop on Linux, the GPU hung within minutes of continuous search, every time.
-The engine then finishes the search on the CPU, but do not count on the GPU's
-speed for a whole game.
+laptop on Linux, the GPU hung in most runs, usually within minutes. The engine
+then finishes the search on the CPU, but do not count on the GPU's speed for a
+whole game.
 
 The same build can run the network on an Intel GPU through ONNX Runtime's
 OpenVINO plugin, which it loads at run time:
