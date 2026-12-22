@@ -42,9 +42,10 @@ Engine packaging, network precision conversion, and UCI utilities live in
 `engine/scripts/`. Release bundles include the FP16 converter's shared Python
 helper so conversion does not require installing the training package.
 
-The two scripts in `tools/` bootstrap dependencies before Python installation:
+The scripts in `tools/` bootstrap dependencies before Python installation:
 
 ```bash
 python tools/fetch_network.py
 python tools/fetch_onnxruntime.py
+python tools/fetch_openvino.py       # optional: Intel GPUs
 ```

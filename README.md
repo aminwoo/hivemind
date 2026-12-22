@@ -140,6 +140,9 @@ For Windows CPU builds, follow the [Windows CMake commands](engine/README.md#bui
 They produce `engine/build-ort/Release/hivemind.exe` and copy ONNX Runtime
 beside it. Convert the model to FP32 as above and pass its path explicitly.
 
+Running the network on an Intel GPU is experimental; see the
+[engine guide](engine/README.md#running-on-an-intel-gpu-linux-windows).
+
 ### Apple silicon build
 
 After the Python setup and clock-network download:
