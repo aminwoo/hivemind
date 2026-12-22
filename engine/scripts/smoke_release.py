@@ -52,7 +52,6 @@ def exercise(engine: Path, backend: str, timeout: float, cwd: Path,
              embedded: bool = False, container: str | None = None) -> dict:
     env = os.environ.copy()
     env["HIVEMIND_COREML"] = "ane" if backend == "coreml" else "off"
-    env["HIVEMIND_OPENVINO"] = "off"
     # Dependencies must come from the bundle, not the developer's library path.
     env.pop("LD_LIBRARY_PATH", None)
     output: queue.Queue[str | None] = queue.Queue()

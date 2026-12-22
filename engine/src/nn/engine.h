@@ -47,8 +47,8 @@ public:
  * Two backends implement this interface and the search code cannot tell them
  * apart:
  *   * TensorRT (engine.cc)      — FP16, CUDA graphs, pinned async streams.
- *   * ONNX Runtime (engine_ort.cc) — FP16/FP32, portable CPU runtime, or the
- *     Apple GPU through Core ML on macOS.
+ *   * ONNX Runtime (engine_ort.cc) — FP16/FP32, portable CPU runtime, the
+ *     Apple GPU through Core ML on macOS, or an Intel GPU through OpenVINO.
  *
  * Both honour the same contract: `enqueueInferenceHalf` starts one batch for a
  * worker and returns immediately, `synchronizeInferenceHalf` waits for it and

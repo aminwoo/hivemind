@@ -3,12 +3,11 @@
 
 The plugin is a library ONNX Runtime loads at run time, so it works with the
 runtime from fetch_onnxruntime.py and needs no rebuild. It holds OpenVINO
-itself; an Intel GPU also needs Intel's OpenCL driver on the system. The
-engine finds the plugin in third_party/openvino when it was built in this
-checkout, and in a folder named `openvino` beside the executable otherwise.
+itself; an Intel GPU also needs Intel's OpenCL driver on the system. An engine
+built in this checkout finds the plugin in third_party/openvino.
 
     python3 tools/fetch_openvino.py
-    python3 tools/fetch_openvino.py --target /path/to/release/openvino
+    HIVEMIND_OPENVINO=gpu ./engine/build-ort/hivemind --model model-fp32.onnx
 """
 import argparse
 import hashlib
@@ -57,18 +56,15 @@ def install(wheel: bytes, target: Path) -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--target", type=Path, default=TARGET,
-                    help="folder to install into (default: third_party/openvino)")
     ap.add_argument("--force", action="store_true",
-                    help="replace the folder if it exists")
+                    help="re-download even if third_party/openvino exists")
     a = ap.parse_args()
 
     system, machine = platform.system(), platform.machine().lower()
     if system not in WHEELS or machine not in ("x86_64", "amd64"):
         raise SystemExit(f"No OpenVINO plugin for {system} {machine}")
-    target = a.target.resolve()
-    if target.exists() and not a.force:
-        print(f"{target} already present; pass --force to replace it.")
+    if TARGET.exists() and not a.force:
+        print(f"{TARGET} already present; pass --force to replace it.")
         return 0
 
     path, sha256 = WHEELS[system]
@@ -80,8 +76,8 @@ def main() -> int:
     got = hashlib.sha256(wheel).hexdigest()
     if got != sha256:
         raise SystemExit(f"SHA-256 mismatch: got {got}, expected {sha256}")
-    install(wheel, target)
-    print(f"Installed {target}")
+    install(wheel, TARGET)
+    print(f"Installed {TARGET}")
     return 0
 
 
