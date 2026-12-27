@@ -103,6 +103,32 @@ TEST_F(RootMateSearchTest, LiveSearchKeepsTheRequiredMove) {
     EXPECT_NE(required.moveA, Stockfish::MOVE_NONE);
 }
 
+TEST_F(RootMateSearchTest, SaysWhyThereIsNoMoveAndWhichMoveIsForced) {
+    const auto search = [&](const char* fen) {
+        Board board;
+        board.set(fen);
+        Agent agent(2);
+        options.moveTimeMs = 50;
+        options.verbose = true;
+        testing::internal::CaptureStdout();
+        agent.run_search(board, {engine.get()}, Stockfish::WHITE, false, options);
+        return testing::internal::GetCapturedStdout();
+    };
+    // White is mated on board A, and board B is not White's team to move.
+    const std::string mated = search(
+        "4k3/8/8/8/8/8/5PPP/4r1K1[] w - - 0 1|"
+        "4k3/8/8/8/8/8/8/4K3[] w - - 0 1");
+    EXPECT_NE(mated.find("info string no move: the game is lost, mate on board A\n"
+                         "bestmove (none)"), std::string::npos) << mated;
+    // Issue #77: one evasion on board A, dozens of moves on board B.
+    const std::string forced = search(
+        "3rkb1r/pPpn1ppp/3p4/3N4/8/2N5/PPP1qP1P/R1BK2n1[PPNBBppbb] w k - 0 18|"
+        "r2q4/pp1nkp2/2nppp2/3p2rp/3P4/4PQ1P/PPP2PP1/RN2KBR1[RQb] b Q - 0 26");
+    EXPECT_NE(forced.find("info string only legal move on board A: c3e2"),
+              std::string::npos) << forced;
+    EXPECT_EQ(forced.find("only legal move on board B"), std::string::npos);
+}
+
 TEST_F(RootMateSearchTest, DeadlineCancelsTheScanBeforeReturningANormalMove) {
     Board board;
     set_busy_position(board);

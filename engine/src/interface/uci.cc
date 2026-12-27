@@ -37,6 +37,10 @@ UCI::~UCI() {
     stop();
 }
 
+#if defined(HIVEMIND_BACKEND_ONNXRUNTIME)
+static constexpr int MAX_INTRA_OP_THREADS = 256;
+#endif
+
 bool UCI::initializeEngines(
     const std::vector<int>& deviceIdsToUse,
     const std::string& networkPathToUse,
@@ -456,6 +460,27 @@ void UCI::setoption(std::istringstream& is) {
                 }
             }
         }
+#if defined(HIVEMIND_BACKEND_ONNXRUNTIME)
+    } else if (name == "IntraOpThreads") {
+        // The pool belongs to the session, so this reloads the network. Before
+        // the first load the value is only kept for it.
+        const int requested = std::clamp(std::stoi(value), 0, MAX_INTRA_OP_THREADS);
+        const int previous = g_intraOpThreads;
+        g_intraOpThreads = requested;
+        if (requested != previous && !engines.empty() && !reload_engines()) {
+            g_intraOpThreads = previous;
+            std::cout << "info string IntraOpThreads " << requested
+                      << " failed to load; restoring " << previous << std::endl;
+            if (!reload_engines()) {
+                std::cout << "info string no inference engine is loaded" << std::endl;
+            }
+        } else {
+            std::cout << "info string IntraOpThreads set to "
+                      << (requested == 0 ? std::string("auto")
+                                         : std::to_string(requested))
+                      << std::endl;
+        }
+#endif
     } else if (name == "MultiPV") {
         int mpv = std::stoi(value);
         if (mpv >= 1 && mpv <= 500) {
@@ -710,6 +735,10 @@ void UCI::send_uci_response() {
     cout << "option name UCI_Chess960 type check default false" << endl;
     cout << "option name BatchSize type spin default " << batchSize
          << " min 1 max 1024" << endl;
+#if defined(HIVEMIND_BACKEND_ONNXRUNTIME)
+    cout << "option name IntraOpThreads type spin default 0 min 0 max "
+         << MAX_INTRA_OP_THREADS << endl;
+#endif
     cout << "option name MultiPV type spin default 1 min 1 max 500" << endl;
     cout << "option name Ponder type check default true" << endl;
     cout << "option name ReportIntervalMs type spin default " << reportIntervalMs
