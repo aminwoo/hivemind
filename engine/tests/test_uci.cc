@@ -255,6 +255,29 @@ TEST_F(UCIOpeningNoiseTest, AdvertisesOptionsInUciHandshake) {
         std::string::npos);
 }
 
+#if defined(HIVEMIND_BACKEND_ONNXRUNTIME)
+TEST_F(UCIOpeningNoiseTest, IntraOpThreadsIsAdvertisedClampedAndConfirmed) {
+    UCI uci;
+    testing::internal::CaptureStdout();
+    uci.send_uci_response();
+    set_option(uci, "IntraOpThreads", "8");
+    std::string output = testing::internal::GetCapturedStdout();
+    EXPECT_NE(output.find(
+        "option name IntraOpThreads type spin default 0 min 0 max 256"),
+        std::string::npos);
+    EXPECT_NE(output.find("info string IntraOpThreads set to 8"),
+              std::string::npos);
+    EXPECT_EQ(g_intraOpThreads, 8);
+
+    testing::internal::CaptureStdout();
+    set_option(uci, "IntraOpThreads", "-3");
+    output = testing::internal::GetCapturedStdout();
+    EXPECT_NE(output.find("info string IntraOpThreads set to auto"),
+              std::string::npos);
+    EXPECT_EQ(g_intraOpThreads, 0);
+}
+#endif
+
 TEST_F(UCIOpeningNoiseTest, ReportIntervalIsClampedAndConfirmed) {
     UCI uci;
     EXPECT_EQ(UCIOpeningNoiseTestPeer::report_interval_ms(uci), 0);

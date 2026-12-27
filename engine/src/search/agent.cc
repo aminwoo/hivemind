@@ -6196,6 +6196,44 @@ bool Agent::try_reuse_mate_continuation(
     return false;
 }
 
+/// Why a root with no move to play has none, for the line before "bestmove (none)".
+static string describe_finished_game(Board& board, GameStatus status) {
+    string reason;
+    switch (status) {
+    case GameStatus::WIN: reason = "the game is won"; break;
+    case GameStatus::LOSS: reason = "the game is lost"; break;
+    case GameStatus::DRAW: reason = "the game is drawn"; break;
+    default: return "no legal action";
+    }
+    for (int boardNum : {BOARD_A, BOARD_B}) {
+        if (board.is_in_check(boardNum) && !board.has_any_legal_move(boardNum)) {
+            reason += boardNum == BOARD_A ? ", mate on board A"
+                                          : ", mate on board B";
+        }
+    }
+    return reason;
+}
+
+/**
+ * Names the only legal move of each board that has just one, before the search
+ * has said anything. It is not advice to play it: the team may still prefer to
+ * wait for a piece where the rules let it.
+ */
+static void report_forced_moves(Board& board, bool boardAOnTurn,
+                                bool boardBOnTurn) {
+    for (int boardNum : {BOARD_A, BOARD_B}) {
+        if (!(boardNum == BOARD_A ? boardAOnTurn : boardBOnTurn)) {
+            continue;
+        }
+        const vector<Stockfish::Move> moves = board.legal_moves(boardNum);
+        if (moves.size() == 1) {
+            cout << "info string only legal move on board "
+                 << (boardNum == BOARD_A ? "A" : "B") << ": "
+                 << board.uci_move(boardNum, moves.front()) << endl;
+        }
+    }
+}
+
 /**
  * @brief Runs a UCI search.
  */
@@ -6241,6 +6279,8 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
             nextRootCandidates_.clear();
         }
         if (options.verbose) {
+            cout << "info string no move: "
+                 << describe_finished_game(board, searchStatus_) << endl;
             cout << "bestmove (none)" << endl;
         }
         return result;
@@ -6253,6 +6293,10 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
 
     const bool boardAOnTurn = board.side_to_move(BOARD_A) == teamSide;
     const bool boardBOnTurn = board.side_to_move(BOARD_B) == ~teamSide;
+
+    if (options.verbose) {
+        report_forced_moves(board, boardAOnTurn, boardBOnTurn);
+    }
 
     const bool mustPlayDespiteTeamMate = !teamHasTimeAdvantage
         && board.is_checkmate(teamSide, teamHasTimeAdvantage);

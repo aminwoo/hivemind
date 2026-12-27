@@ -231,10 +231,10 @@ bool Engine::loadNetwork(const std::string& onnxFile,
         auto& state = *m_ort;
 
         state.options.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
-        // Concurrent Run calls share this session's intra-op pool. Let ORT
-        // choose its topology-aware default instead of dividing the one shared
-        // pool by the number of search workers and leaving cores idle.
-        const int intraOp = 0;
+        // Concurrent Run calls share this session's intra-op pool. By default
+        // let ORT choose its topology-aware size instead of dividing the one
+        // shared pool by the number of search workers and leaving cores idle.
+        const int intraOp = g_intraOpThreads;
         state.options.SetIntraOpNumThreads(intraOp);
         state.options.SetInterOpNumThreads(1);
         state.options.SetExecutionMode(ORT_SEQUENTIAL);

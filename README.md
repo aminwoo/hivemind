@@ -262,6 +262,16 @@ end. `OpeningNoise true` enables optional opening diversity; it is off by
 default. `BatchSize` controls neural evaluation batching; each TensorRT
 batch size needs its own cached plan.
 
+ONNX Runtime builds also have `IntraOpThreads` (default `0`, automatic), the
+number of CPU threads the network runs on. The automatic choice can be slow
+where the process may use only some of the machine's cores; try the number of
+physical cores available to it. Changing it reloads the network.
+
+Before `bestmove (none)` the engine prints `info string no move: ...` with the
+reason, and at the start of a search `info string only legal move on board A:
+...` for a board with a single legal move. In bughouse that move is not always
+worth playing at once: waiting for a piece may be better.
+
 The same engine/network also supports Chess, Crazyhouse, Antichess,
 Chess960, Atomic, and Three-check through `UCI_Variant`. It was trained for
 bughouse; strength in the other variants has not been established by a
