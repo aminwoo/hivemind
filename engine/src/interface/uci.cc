@@ -640,6 +640,7 @@ void UCI::setoption(std::istringstream& is) {
         std::cout << "info string RequireMoveOn set to "
                   << (g_requiredMoveBoard == REQUIRE_MOVE_BOARD_A ? "A"
                       : g_requiredMoveBoard == REQUIRE_MOVE_BOARD_B ? "B"
+                      : g_requiredMoveBoard == REQUIRE_MOVE_BOTH ? "both"
                       : "none")
                   << std::endl;
     } else if (name == "TimeAdvantage") {
@@ -787,7 +788,7 @@ void UCI::send_uci_response() {
          << TimeState::DEFAULT_MOVE_TIME_MS << " min 1 max 3600000" << endl;
     cout << "option name RootMoveTimeMs type spin default 0 min 0 max 3600000" << endl;
     cout << "option name MaxMoveTimeMs type spin default 0 min 0 max 3600000" << endl;
-    cout << "option name RequireMoveOn type combo default none var none var A var B" << endl;
+    cout << "option name RequireMoveOn type combo default none var none var A var B var both" << endl;
     cout << "info string CUDA engines " << engines.size()
          << " search workers " << engines.size() * SearchParams::NUM_SEARCH_THREADS
          << " (" << SearchParams::NUM_SEARCH_THREADS << " per engine)" << endl;

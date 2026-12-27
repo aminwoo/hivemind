@@ -468,15 +468,46 @@ static int sat_partner_attacker_moves(const TimeState& time, Stockfish::Color te
 }
 
 /**
+ * @brief The boards of @p required that @p teamSide can move on, and so may
+ * not pass on. A pass forced by the turn or by having no legal move there
+ * stays legal.
+ */
+static RequiredMoveBoard must_move_boards(Board& board, Stockfish::Color teamSide,
+                                          RequiredMoveBoard required) {
+    int boards = REQUIRE_MOVE_NONE;
+    if ((required & REQUIRE_MOVE_BOARD_A)
+        && board.side_to_move(BOARD_A) == teamSide
+        && board.has_any_legal_move(BOARD_A)) {
+        boards |= REQUIRE_MOVE_BOARD_A;
+    }
+    if ((required & REQUIRE_MOVE_BOARD_B)
+        && board.side_to_move(BOARD_B) == ~teamSide
+        && board.has_any_legal_move(BOARD_B)) {
+        boards |= REQUIRE_MOVE_BOARD_B;
+    }
+    return static_cast<RequiredMoveBoard>(boards);
+}
+
+/// Whether @p mustMove leaves a pass on @p boardNum to choose.
+static bool may_pass_on(RequiredMoveBoard mustMove, int boardNum) {
+    return !(mustMove & (boardNum == BOARD_A ? REQUIRE_MOVE_BOARD_A
+                                             : REQUIRE_MOVE_BOARD_B));
+}
+
+/**
  * @brief Performs a fast 1-ply checkmate scan at the root before starting MCTS.
  * If any legal joint action immediately delivers checkmate against the opponent,
  * returns true and sets outAction to that winning joint move.
+ * @p required constrains that action when it is the one to be played; scans of
+ * later positions or of the opponents' mates leave it unset.
  */
 static bool find_immediate_root_mate(Board& board, Stockfish::Color teamSide,
                                      const TimeState& time,
                                      JointActionCandidate& outAction,
                                      Agent::MateSearchBudget* budget = nullptr,
-                                     bool requireUnblockable = false) {
+                                     bool requireUnblockable = false,
+                                     RequiredMoveBoard required = REQUIRE_MOVE_NONE) {
+    const RequiredMoveBoard mustMove = must_move_boards(board, teamSide, required);
     const bool boardAOnTurn = board.side_to_move(BOARD_A) == teamSide;
     const bool boardBOnTurn = board.side_to_move(BOARD_B) == ~teamSide;
     const bool teamHasTimeAdvantage = time.can_sit(teamSide);
@@ -633,8 +664,9 @@ static bool find_immediate_root_mate(Board& board, Stockfish::Color teamSide,
             }
             const Stockfish::Move mA = actionsA[iA];
             const bool isCapA = board.is_capture(BOARD_A, mA);
-            const bool canPassB = !boardBOnTurn || is_single_pass_legal(
-                teamHasTimeAdvantage, boardAOnTurn, boardBOnTurn, isCapA);
+            const bool canPassB = may_pass_on(mustMove, BOARD_B)
+                && (!boardBOnTurn || is_single_pass_legal(
+                    teamHasTimeAdvantage, boardAOnTurn, boardBOnTurn, isCapA));
             board.push_move(BOARD_A, mA);
             const int rank = mate_rank();
             board.pop_move(BOARD_A);
@@ -661,8 +693,9 @@ static bool find_immediate_root_mate(Board& board, Stockfish::Color teamSide,
             }
             const Stockfish::Move mB = actionsB[iB];
             const bool isCapB = board.is_capture(BOARD_B, mB);
-            const bool canPassA = !boardAOnTurn || is_single_pass_legal(
-                teamHasTimeAdvantage, boardAOnTurn, boardBOnTurn, isCapB);
+            const bool canPassA = may_pass_on(mustMove, BOARD_A)
+                && (!boardAOnTurn || is_single_pass_legal(
+                    teamHasTimeAdvantage, boardAOnTurn, boardBOnTurn, isCapB));
             board.push_move(BOARD_B, mB);
             const int rank = mate_rank();
             board.pop_move(BOARD_B);
@@ -1208,7 +1241,8 @@ std::optional<JointActionCandidate> Agent::certified_mate_free_alternative(
  * identical to the MCTS candidate generator.
  */
 static vector<JointActionCandidate> legal_joint_actions(
-    Board& board, Stockfish::Color teamSide, const TimeState& time) {
+    Board& board, Stockfish::Color teamSide, const TimeState& time,
+    RequiredMoveBoard required = REQUIRE_MOVE_NONE) {
     const bool teamHasTimeAdvantage = time.can_sit(teamSide);
     const bool boardAOnTurn = board.side_to_move(BOARD_A) == teamSide;
     const bool boardBOnTurn = board.side_to_move(BOARD_B) == ~teamSide;
@@ -1226,7 +1260,7 @@ static vector<JointActionCandidate> legal_joint_actions(
 
     const JointActionRules rules{
         boardAOnTurn, boardBOnTurn, teamHasTimeAdvantage,
-        boardACanMove, boardBCanMove};
+        boardACanMove, boardBCanMove, required};
     vector<JointActionCandidate> actions;
     for (size_t indexA = 0; indexA < actionsA.size(); ++indexA) {
         const Stockfish::Move moveA = actionsA[indexA];
@@ -1942,6 +1976,8 @@ std::vector<Stockfish::Move> checks_by_prior(Board& board, int boardNum,
  *        are on turn there alone - the defenders have sat the mating board -
  *        must play some move there, check or not, so every legal one is
  *        theirs to try. Without it the attackers play forcing actions only.
+ * @param required Boards the attackers must move on with this action, when it
+ *        is the one to be played. The rest of the line is free of it.
  */
 JointMateProof search_joint_forced_mate(
     Board& board,
@@ -1954,7 +1990,8 @@ JointMateProof search_joint_forced_mate(
     JointMateCache& cache,
     bool attackerWinsMateRace,
     const Node* treeNode = nullptr,
-    int waitingBoard = -1) {
+    int waitingBoard = -1,
+    RequiredMoveBoard required = REQUIRE_MOVE_NONE) {
     const JointMateStatus terminal = terminal_joint_mate_status(
         board, attackingTeam, time, searchPly);
     if (terminal != JointMateStatus::UNKNOWN) {
@@ -1988,12 +2025,15 @@ JointMateProof search_joint_forced_mate(
         return found->second;
     }
 
-    const MateActionSpace actionSpace = make_mate_action_space(
+    MateActionSpace actionSpace = make_mate_action_space(
         board, teamToPlay, teamToPlayHasTimeAdvantage, treeNode);
+    actionSpace.rules.required = required;
+    const RequiredMoveBoard mustMove = must_move_boards(
+        board, teamToPlay, required);
 
     if (attackerToPlay) {
         MateJointAction feedMateAction;
-        if (find_immediate_capture_feed_mate(
+        if (mustMove == REQUIRE_MOVE_NONE && find_immediate_capture_feed_mate(
             board, attackingTeam, time, attackerWinsMateRace,
             budget, feedMateAction)) {
             const JointMateProof result{
@@ -2026,7 +2066,8 @@ JointMateProof search_joint_forced_mate(
             for (int activeBoard : {BOARD_A, BOARD_B}) {
                 const Stockfish::Color attackerColor = activeBoard == BOARD_A
                     ? attackingTeam : ~attackingTeam;
-                if (board.side_to_move(activeBoard) != attackerColor) {
+                if (board.side_to_move(activeBoard) != attackerColor
+                    || !may_pass_on(mustMove, 1 - activeBoard)) {
                     continue;
                 }
                 // The board this attempt searches changes only when a move
@@ -3189,7 +3230,8 @@ bool Agent::probe_position_mate(
     string& outPrincipalVariation,
     const std::function<void()>& onMate,
     bool avoidRepetition,
-    uint64_t* outNodes) {
+    uint64_t* outNodes,
+    RequiredMoveBoard required) {
     if (outNodes) {
         *outNodes = 0;
     }
@@ -3206,6 +3248,7 @@ bool Agent::probe_position_mate(
     const bool onTurn[2] = {board.side_to_move(BOARD_A) == teamSide,
                             board.side_to_move(BOARD_B) == ~teamSide};
     const int probeBoards = onTurn[BOARD_A] + onTurn[BOARD_B];
+    const RequiredMoveBoard mustMove = must_move_boards(board, teamSide, required);
     if (probeBoards == 0 || nodeBudget == 0 || budgetMs < 0) {
         return false;
     }
@@ -3440,7 +3483,9 @@ bool Agent::probe_position_mate(
         probe.maxMateMoves = partnerCaptureAvailable
             ? std::min(1, clockMateMoves)
             : clockMateMoves;
-        probe.active = probe.nodesLeft > 0 && probe.maxMateMoves >= 1;
+        // A mate probed here passes on the partner board.
+        probe.active = probe.nodesLeft > 0 && probe.maxMateMoves >= 1
+            && may_pass_on(mustMove, partnerBoard);
     }
     // Only a probe with both boards to search needs slicing.
     const bool sliced = boards[BOARD_A].active && boards[BOARD_B].active;
@@ -3573,7 +3618,8 @@ bool Agent::certify_mate_candidate(
     MateCertificateTier& outTier,
     const Node* treeNode,
     JointActionCandidate* outAction,
-    MateCertificateFailure* outFailure) {
+    MateCertificateFailure* outFailure,
+    RequiredMoveBoard required) {
     outPlyToMate = 0;
     outTier = MateCertificateTier::NONE;
     MateCertificateFailure failure = MateCertificateFailure::ILLEGAL;
@@ -3783,7 +3829,7 @@ bool Agent::certify_mate_candidate(
     const JointActionRules rules{
         onTurnA, onTurnB, time.can_sit(teamSide),
         onTurnA && board.has_any_legal_move(BOARD_A),
-        onTurnB && board.has_any_legal_move(BOARD_B)};
+        onTurnB && board.has_any_legal_move(BOARD_B), required};
     const auto legal_here = [&](Stockfish::Move moveA, Stockfish::Move moveB) {
         return is_joint_action_legal(
             rules, moveA, moveB,
@@ -3799,8 +3845,8 @@ bool Agent::certify_mate_candidate(
     }
 
     // A probe's candidate moves one board and sits the other. On turn on both
-    // boards without the lead, that sit is legal only beside a capture, so
-    // the attackers have to move on the other board as well. Any legal move
+    // boards without the lead, that sit is legal only beside a capture (and
+    // never where a move is required), so the attackers have to move on the other board as well. Any legal move
     // there is theirs to choose, so each is tried, in the tree's prior order
     // where it has the position, until one is certified.
     if (proposedMovesA == proposedMovesB) {
@@ -4085,7 +4131,9 @@ bool Agent::find_root_mate(Board& board, Stockfish::Color teamSide,
                           MateSearchBudget::Clock::time_point deadline) {
     return find_root_mate_impl(
         board, teamSide, time, outAction, outPlyToMate,
-        nodeBudget, nullptr, nullptr, true, deadline);
+        nodeBudget, nullptr, nullptr, true, deadline, true, false, nullptr,
+        nullptr, nullptr, nullptr, false, nullptr, nullptr,
+        g_requiredMoveBoard);
 }
 
 bool Agent::find_root_mate_impl(
@@ -4106,7 +4154,8 @@ bool Agent::find_root_mate_impl(
     const Node* stopOnSolvedRoot,
     bool stopAtFirstProof,
     bool* outComplete,
-    bool* outDepthLimited) {
+    bool* outDepthLimited,
+    RequiredMoveBoard required) {
     if (outPrincipalVariation) {
         outPrincipalVariation->clear();
     }
@@ -4162,7 +4211,8 @@ bool Agent::find_root_mate_impl(
                    ? &immediateDeadlineBudget
                    : nullptr);
         if (find_immediate_root_mate(
-                board, teamSide, time, outAction, immediateBudget)) {
+                board, teamSide, time, outAction, immediateBudget, false,
+                required)) {
             outPlyToMate = 1;
             if (outPrincipalVariation) {
                 outPrincipalVariation->push_back(
@@ -4178,8 +4228,12 @@ bool Agent::find_root_mate_impl(
 
     const bool boardAOnTurn = board.side_to_move(BOARD_A) == teamSide;
     const bool boardBOnTurn = board.side_to_move(BOARD_B) == ~teamSide;
+    // Every proof up to the joint search passes on one board at the root, so
+    // under a required move only those that move there are playable. The joint
+    // search applies the requirement to its own first action.
+    const RequiredMoveBoard mustMove = must_move_boards(board, teamSide, required);
 
-    if (boardAOnTurn && boardBOnTurn) {
+    if (boardAOnTurn && boardBOnTurn && mustMove == REQUIRE_MOVE_NONE) {
         MateSearchBudget immediateFeedBudget;
         MateSearchBudget* feedBudget = hardBudget;
         if (!feedBudget) {
@@ -4226,6 +4280,9 @@ bool Agent::find_root_mate_impl(
         const TimeState afterCapture = time.after(teamSide, true);
         for (int feedBoard : {BOARD_A, BOARD_B}) {
             const int targetBoard = 1 - feedBoard;
+            if (!may_pass_on(mustMove, targetBoard)) {
+                continue;
+            }
             const Stockfish::Color targetAttacker = targetBoard == BOARD_A
                 ? teamSide : ~teamSide;
             for (Stockfish::Move capture : board.legal_moves(feedBoard)) {
@@ -4466,14 +4523,16 @@ bool Agent::find_root_mate_impl(
                 Stockfish::Move mateMoveA = Stockfish::MOVE_NONE;
                 int plyA = 0;
                 std::vector<MateProofPly> lineA;
-                const bool foundA = search_single_board_forced_mate_impl(
-                    board, BOARD_A, teamSide, 1, maxMateMoves,
-                    mateMoveA, plyA, &budget, continuations, false, &lineA);
+                const bool foundA = may_pass_on(mustMove, BOARD_B)
+                    && search_single_board_forced_mate_impl(
+                        board, BOARD_A, teamSide, 1, maxMateMoves,
+                        mateMoveA, plyA, &budget, continuations, false, &lineA);
 
                 Stockfish::Move mateMoveB = Stockfish::MOVE_NONE;
                 int plyB = 0;
                 std::vector<MateProofPly> lineB;
-                const bool foundB = !(foundA && stopAtFirstProof)
+                const bool foundB = may_pass_on(mustMove, BOARD_A)
+                    && !(foundA && stopAtFirstProof)
                     && search_single_board_forced_mate_impl(
                         board, BOARD_B, ~teamSide, 1, maxMateMoves,
                         mateMoveB, plyB, &budget, continuations, false, &lineB);
@@ -4665,12 +4724,16 @@ bool Agent::find_root_mate_impl(
             }
         };
         if (includeCaptureFeeds) {
-            collect_feed_candidates(BOARD_A, BOARD_B, ~teamSide);
+            if (may_pass_on(mustMove, BOARD_B)) {
+                collect_feed_candidates(BOARD_A, BOARD_B, ~teamSide);
+            }
             if (satHardBudget && satHardBudget->exhausted
                 && !jointSearchFollows) {
                 return false;
             }
-            collect_feed_candidates(BOARD_B, BOARD_A, teamSide);
+            if (may_pass_on(mustMove, BOARD_A)) {
+                collect_feed_candidates(BOARD_B, BOARD_A, teamSide);
+            }
             if (satHardBudget && satHardBudget->exhausted
                 && !jointSearchFollows) {
                 return false;
@@ -5117,7 +5180,7 @@ bool Agent::find_root_mate_impl(
             const JointMateProof proof = search_joint_forced_mate(
                 board, teamSide, time, teamSide,
                 maxMateMoves, 0, budget, cache, attackerWinsMateRace,
-                stopOnSolvedRoot);
+                stopOnSolvedRoot, -1, required);
             if (proof.status == JointMateStatus::PROVEN) {
                 return publish_proof(proof);
             }
@@ -5174,7 +5237,8 @@ bool Agent::find_root_loss_proofs(
     const std::function<void(const RootLossProof&)>& onProof,
     const vector<RootLossProof>* knownProofs,
     LossScanShare* share,
-    LossScanStats* stats) {
+    LossScanStats* stats,
+    RequiredMoveBoard required) {
     outProofs.clear();
     if (outComplete) {
         *outComplete = false;
@@ -5190,7 +5254,7 @@ bool Agent::find_root_loss_proofs(
         return false;
     }
     vector<JointActionCandidate> defenses = legal_joint_actions(
-        board, teamSide, time);
+        board, teamSide, time, required);
     if (defenses.empty() || nodeBudget == 0) {
         return false;
     }
@@ -6083,8 +6147,16 @@ bool Agent::try_reuse_mate_continuation(
     const uint64_t positionHash = board.search_hash_key(
         teamSide, teamHasTimeAdvantage);
     const std::string signature = board_signature(board);
+    const RequiredMoveBoard mustMove = must_move_boards(
+        board, teamSide, g_requiredMoveBoard);
 
     for (const MateContinuation& continuation : mateContinuations_) {
+        if ((!may_pass_on(mustMove, BOARD_A)
+             && continuation.action.moveA == Stockfish::MOVE_NONE)
+            || (!may_pass_on(mustMove, BOARD_B)
+                && continuation.action.moveB == Stockfish::MOVE_NONE)) {
+            continue;
+        }
         if (continuation.positionHash != positionHash
             || continuation.signature != signature
             || continuation.teamSide != teamSide
@@ -6218,6 +6290,12 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
     if (SearchParams::ENABLE_TREE_REUSE) {
         reusedRoot = try_reuse_tree(
             positionHash, teamSide, positionSignature, options.background);
+    }
+    // A retained tree holds the actions, and the proofs, of the requirement
+    // it was searched under.
+    if (treeRequiredBoard_ != g_requiredMoveBoard) {
+        reusedRoot.reset();
+        treeRequiredBoard_ = g_requiredMoveBoard;
     }
     if (reusedRoot && mustPlayDespiteTeamMate
         && reusedRoot->get_node_type() == NodeType::LOSS) {
@@ -6614,7 +6692,7 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
                                 : rootProbeBudgetMs,
                             rootSettled, action, plyToMate, pv,
                             publish, options.search.drawContempt > 0.0f,
-                            &clockProbeNodes);
+                            &clockProbeNodes, g_requiredMoveBoard);
                     // The probe above looks only as deep as the lead pays to
                     // sit the other board, and not at all when level or
                     // behind. Past that, ask again with the other board sat
@@ -6664,7 +6742,8 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
                                     certificateBudget, certifiedPly,
                                     certificateTier, probeRoot.get(),
                                     &certified,
-                                    &mateTelemetry.conditionalFailure)) {
+                                    &mateTelemetry.conditionalFailure,
+                                    g_requiredMoveBoard)) {
                                 ++conditionalRootMates.certified;
                                 action = certified;
                                 plyToMate = certifiedPly;
@@ -7227,7 +7306,7 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
                                 true, {}, includeImmediateMate && firstRound,
                                 false, &backgroundMatePv, &rootWinScanStop_,
                                 nullptr, mateRoot.get(), true, &complete,
-                                &depthLimited);
+                                &depthLimited, g_requiredMoveBoard);
                             firstRound = false;
                             ++mateTelemetry.scanRounds;
                             mateTelemetry.scanNodes += roundNodes;
@@ -7356,7 +7435,8 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
                                     &rootLossScanStop_, &preferredRootActions,
                                     lossRoot.get(), true, &done, publish,
                                     &provenDefenses,
-                                    threads > 1 ? &share : nullptr);
+                                    threads > 1 ? &share : nullptr, nullptr,
+                                    g_requiredMoveBoard);
                                 threadComplete[index] = done;
                             };
                             vector<thread> helpers;
@@ -7397,7 +7477,8 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
                                 }
                             }
                             lost = roundProofs.size() == legal_joint_actions(
-                                *lossBoard, teamSide, searchTime_).size();
+                                *lossBoard, teamSide, searchTime_,
+                                g_requiredMoveBoard).size();
                             provenDefenses = roundProofs;
                             const auto delaying = std::max_element(
                                 roundProofs.begin(), roundProofs.end(),
@@ -7544,7 +7625,7 @@ JointActionCandidate Agent::run_search(Board& board, const vector<Engine*>& engi
                 : immediateDeadline;
             immediateRootMate = find_immediate_root_mate(
                 *scanBoard, teamSide, searchTime_,
-                rootMateAction, &immediateBudget);
+                rootMateAction, &immediateBudget, false, g_requiredMoveBoard);
             immediateScanComplete = !immediateBudget.exhausted;
             if (immediateRootMate) {
                 rootMatePly = 1;

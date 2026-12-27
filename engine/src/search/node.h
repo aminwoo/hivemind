@@ -706,7 +706,8 @@ public:
                              const std::vector<uint8_t>& capturesB = {},
                              const std::vector<float>& jointFactorsA = {},
                              const std::vector<float>& jointFactorsB = {},
-                             size_t jointFactorRank = 0) {
+                             size_t jointFactorRank = 0,
+                             RequiredMoveBoard required = REQUIRE_MOVE_NONE) {
         std::unique_lock<std::shared_mutex> guard(nodeMutex);
         
         // Already expanded by another thread
@@ -737,7 +738,7 @@ public:
                               0, m_depth.load(std::memory_order_relaxed) == 0
                                   ? config.rootJointPolicyTopK
                                   : config.jointPolicyTopK)),
-                          config.jointPolicyResidualScale);
+                          config.jointPolicyResidualScale, required);
         expandedCount = 0;
         expandedPriorSum = 0.0f;
         visitedPolicySum = 0.0f;
