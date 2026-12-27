@@ -78,6 +78,31 @@ TEST_F(RootMateSearchTest, ProvenMateStopsMctsOnEitherBoard) {
     }
 }
 
+// Issue #78: the scan, the probe and a proof kept from the last search all have
+// to play a move on the required board, whatever mate a pass there would win.
+TEST_F(RootMateSearchTest, LiveSearchKeepsTheRequiredMove) {
+    struct ResetRequired {
+        ~ResetRequired() { g_requiredMoveBoard = REQUIRE_MOVE_NONE; }
+    } reset;
+    Board board;
+    board.set(
+        "r2q1r2/ppp2pkp/3p4/2b1nP1N/2BpP3/8/PPP2PPP/R2Q1RK1[Pb] b - - 1 17|"
+        "r1bq3r/ppp2pkp/2n1p1N1/3pP3/3P2n1/2PB4/P1P2QP1/R1B1K2R[PNBppnbN] "
+        "w KQ - 0 15");
+    options.search.enableMateProbe = true;
+    options.moveTimeMs = 500;
+    Agent agent(2);
+    const auto mate = agent.run_search(
+        board, {engine.get()}, Stockfish::BLACK, true, options);
+    EXPECT_EQ(agent.root_type(), NodeType::WIN);
+    EXPECT_EQ(mate.moveA, Stockfish::MOVE_NONE);
+
+    g_requiredMoveBoard = REQUIRE_MOVE_BOARD_A;
+    const auto required = agent.run_search(
+        board, {engine.get()}, Stockfish::BLACK, true, options);
+    EXPECT_NE(required.moveA, Stockfish::MOVE_NONE);
+}
+
 TEST_F(RootMateSearchTest, DeadlineCancelsTheScanBeforeReturningANormalMove) {
     Board board;
     set_busy_position(board);

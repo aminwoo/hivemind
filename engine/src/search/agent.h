@@ -283,6 +283,8 @@ private:
     // Unlike the synthetic one-edge search tree used for UCI reporting, these
     // retain every defender branch that the proof recursively verified.
     std::vector<MateContinuation> mateContinuations_;
+    // RequireMoveOn setting the retained tree was searched under.
+    RequiredMoveBoard treeRequiredBoard_ = REQUIRE_MOVE_NONE;
     uint64_t lastSearchHash_ = 0;            // Hash of last search position
 
     /**
@@ -792,7 +794,8 @@ public:
         std::string& outPrincipalVariation,
         const std::function<void()>& onMate = {},
         bool avoidRepetition = false,
-        uint64_t* outNodes = nullptr);
+        uint64_t* outNodes = nullptr,
+        RequiredMoveBoard required = REQUIRE_MOVE_NONE);
 
     static bool probe_root_mate(
         Board& board, Stockfish::Color teamSide, bool teamHasTimeAdvantage,
@@ -868,7 +871,8 @@ public:
         MateCertificateTier& outTier,
         const Node* treeNode = nullptr,
         JointActionCandidate* outAction = nullptr,
-        MateCertificateFailure* outFailure = nullptr);
+        MateCertificateFailure* outFailure = nullptr,
+        RequiredMoveBoard required = REQUIRE_MOVE_NONE);
 
     /**
      * @brief Proves that every legal root action permits a forced opponent mate.
@@ -929,7 +933,9 @@ public:
         // union.
         LossScanShare* share = nullptr,
         // Counts this call's certificate searches and the proofs they gave.
-        LossScanStats* stats = nullptr);
+        LossScanStats* stats = nullptr,
+        // Boards the defense has to move on; see RequiredMoveBoard.
+        RequiredMoveBoard required = REQUIRE_MOVE_NONE);
     
     /**
      * @brief Extracts PV line starting from a specific child index.
@@ -1126,6 +1132,7 @@ private:
         bool* outComplete = nullptr,
         // Set when its deepest joint search was refuted only for want of
         // attacker moves, so a longer horizon could still find a mate.
-        bool* outDepthLimited = nullptr);
+        bool* outDepthLimited = nullptr,
+        RequiredMoveBoard required = REQUIRE_MOVE_NONE);
     
 };

@@ -18,17 +18,20 @@ enum LogLevel {
 extern LogLevel g_logLevel;
 
 /**
- * @brief Board this team must move on when it has a legal move there.
+ * @brief Boards our team must move on when it has a legal move there, as bits.
  *
  * Bughouse actions are joint: a team may pass on one board while its partner
  * board moves. A client that only drives one seat needs a move for that seat,
  * so this constraint drops every joint action that passes on the named board
- * while a move there is available.
+ * while a move there is available. It binds the action to be played and our
+ * own nodes of the search tree, never the opponents, who may always sit where
+ * the rules let them.
  */
 enum RequiredMoveBoard {
     REQUIRE_MOVE_NONE = 0,      // Passing is allowed wherever the rules allow it
     REQUIRE_MOVE_BOARD_A = 1,   // Never pass on board A when it can move
-    REQUIRE_MOVE_BOARD_B = 2    // Never pass on board B when it can move
+    REQUIRE_MOVE_BOARD_B = 2,   // Never pass on board B when it can move
+    REQUIRE_MOVE_BOTH = 3       // Never pass on either board when it can move
 };
 
 /**
@@ -37,7 +40,7 @@ enum RequiredMoveBoard {
 extern RequiredMoveBoard g_requiredMoveBoard;
 
 /**
- * @brief Parse a required-move board string ("none", "a"/"1", "b"/"2").
+ * @brief Parse a required-move board string ("none", "a"/"1", "b"/"2", "both").
  * @return The corresponding RequiredMoveBoard, REQUIRE_MOVE_NONE if unrecognized.
  */
 RequiredMoveBoard parseRequiredMoveBoard(const std::string& str);
