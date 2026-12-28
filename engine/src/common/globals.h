@@ -40,6 +40,12 @@ enum RequiredMoveBoard {
 extern RequiredMoveBoard g_requiredMoveBoard;
 
 /**
+ * @brief Threads in ONNX Runtime's CPU pool, read when a network loads.
+ * 0 (default) leaves the choice to ONNX Runtime. Other backends ignore it.
+ */
+extern int g_intraOpThreads;
+
+/**
  * @brief Parse a required-move board string ("none", "a"/"1", "b"/"2", "both").
  * @return The corresponding RequiredMoveBoard, REQUIRE_MOVE_NONE if unrecognized.
  */
