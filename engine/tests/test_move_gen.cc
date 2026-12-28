@@ -1496,21 +1496,22 @@ TEST(NodeTest, FactoredFpuValuesNextActionBySharedMoves) {
 }
 
 TEST(JointCandidateGeneratorTest, LegalMassMatchesEnumerationAcrossSittingRules) {
-    const auto savedRequiredBoard = g_requiredMoveBoard;
     const std::vector<Stockfish::Move> actions = {
         Stockfish::Move(1), Stockfish::Move(2), Stockfish::MOVE_NONE};
     const std::vector<uint8_t> captures = {0, 1, 0};
     const std::vector<float> priorsA = {0.15f, 0.25f, 0.60f};
     const std::vector<float> priorsB = {0.20f, 0.30f, 0.50f};
-    for (const auto required : {REQUIRE_MOVE_NONE, REQUIRE_MOVE_BOARD_A, REQUIRE_MOVE_BOARD_B}) {
-        g_requiredMoveBoard = required;
+    for (const auto required : {REQUIRE_MOVE_NONE, REQUIRE_MOVE_BOARD_A, REQUIRE_MOVE_BOARD_B,
+                                REQUIRE_MOVE_BOTH}) {
         for (const bool onA : {false, true}) {
             for (const bool onB : {false, true}) {
                 for (const bool advantage : {false, true}) {
                     JointCandidateGenerator generator;
                     generator.initialize(actions, actions, priorsA, priorsB,
-                                         advantage, onA, onB, captures, captures);
-                    const JointActionRules rules{onA, onB, advantage, onA, onB};
+                                         advantage, onA, onB, captures, captures,
+                                         {}, {}, 0, 8, 1.0f, required);
+                    const JointActionRules rules{
+                        onA, onB, advantage, onA, onB, required};
                     double expected = 0.0;
                     for (size_t a = 0; a < actions.size(); ++a) {
                         for (size_t b = 0; b < actions.size(); ++b) {
@@ -1524,7 +1525,6 @@ TEST(JointCandidateGeneratorTest, LegalMassMatchesEnumerationAcrossSittingRules)
             }
         }
     }
-    g_requiredMoveBoard = savedRequiredBoard;
 }
 
 TEST(NodeTest, NormalizedMassExcludesIllegalDoubleSitProbability) {
@@ -5339,13 +5339,11 @@ TEST(RequiredMoveBoard, RejectsOptionalPassesOnTheRequiredBoard) {
         Stockfish::SQ_E7, Stockfish::SQ_E5);
 
     // Both boards on turn with a time advantage, so every pass is a choice.
-    const JointActionRules rules{true, true, true, true, true};
-
-    g_requiredMoveBoard = REQUIRE_MOVE_NONE;
+    JointActionRules rules{true, true, true, true, true};
     EXPECT_TRUE(is_joint_action_legal(
         rules, Stockfish::MOVE_NONE, moveB, false, false));
 
-    g_requiredMoveBoard = REQUIRE_MOVE_BOARD_A;
+    rules.required = REQUIRE_MOVE_BOARD_A;
     EXPECT_FALSE(is_joint_action_legal(
         rules, Stockfish::MOVE_NONE, moveB, false, false));
     EXPECT_FALSE(is_joint_action_legal(
@@ -5355,17 +5353,97 @@ TEST(RequiredMoveBoard, RejectsOptionalPassesOnTheRequiredBoard) {
     EXPECT_TRUE(is_joint_action_legal(rules, moveA, moveB, false, false));
 
     // A forced pass has to stay legal, or the team is left with no action.
-    const JointActionRules boardAStuck{false, true, true, false, true};
+    const JointActionRules boardAStuck{
+        false, true, true, false, true, REQUIRE_MOVE_BOTH};
     EXPECT_TRUE(is_joint_action_legal(
         boardAStuck, Stockfish::MOVE_NONE, moveB, false, false));
 
-    g_requiredMoveBoard = REQUIRE_MOVE_BOARD_B;
+    rules.required = REQUIRE_MOVE_BOARD_B;
     EXPECT_FALSE(is_joint_action_legal(
         rules, moveA, Stockfish::MOVE_NONE, false, false));
     EXPECT_TRUE(is_joint_action_legal(
         rules, Stockfish::MOVE_NONE, moveB, false, false));
 
+    rules.required = REQUIRE_MOVE_BOTH;
+    EXPECT_FALSE(is_joint_action_legal(
+        rules, moveA, Stockfish::MOVE_NONE, false, false));
+    EXPECT_FALSE(is_joint_action_legal(
+        rules, Stockfish::MOVE_NONE, moveB, false, false));
+    EXPECT_TRUE(is_joint_action_legal(rules, moveA, moveB, false, false));
+}
+
+// The setting binds our own action. Rules that do not ask for it - those of the
+// opponents above all, whose sits refute a mate - must not pick it up.
+TEST(RequiredMoveBoard, DoesNotBindRulesThatDoNotAskForIt) {
+    g_requiredMoveBoard = REQUIRE_MOVE_BOTH;
+    const JointActionRules opponents{true, true, true, true, true};
+    const Stockfish::Move move = Stockfish::make_move(
+        Stockfish::SQ_E2, Stockfish::SQ_E4);
+    EXPECT_TRUE(is_joint_action_legal(
+        opponents, Stockfish::MOVE_NONE, move, false, false));
+    EXPECT_TRUE(is_joint_action_legal(
+        opponents, move, Stockfish::MOVE_NONE, false, false));
     g_requiredMoveBoard = REQUIRE_MOVE_NONE;
+}
+
+// Issue #78: with a lead, White on board B mates in 5 while Black sits in check
+// on board A. That mate is not playable when a move on board A is required.
+TEST_F(EngineTest, RootMateKeepsTheRequiredMove) {
+    struct ResetRequired {
+        ~ResetRequired() { g_requiredMoveBoard = REQUIRE_MOVE_NONE; }
+    } reset;
+    Board board;
+    const TimeState time = TimeState::legacy(Stockfish::BLACK, true);
+    const auto find = [&](RequiredMoveBoard required,
+                          JointActionCandidate& action) {
+        g_requiredMoveBoard = required;
+        int ply = 0;
+        return Agent::find_root_mate(
+            board, Stockfish::BLACK, time, action, ply, 40000, {});
+    };
+
+    board.set(
+        "r2q1r2/ppp2pkp/3p4/2b1nP1N/2BpP3/8/PPP2PPP/R2Q1RK1[Pb] b - - 1 17|"
+        "r1bq3r/ppp2pkp/2n1p1N1/3pP3/3P2n1/2PB4/P1P2QP1/R1B1K2R[PNBppnbN] "
+        "w KQ - 0 15");
+    for (RequiredMoveBoard allowed : {REQUIRE_MOVE_NONE, REQUIRE_MOVE_BOARD_B}) {
+        JointActionCandidate action;
+        ASSERT_TRUE(find(allowed, action));
+        EXPECT_EQ(action.moveA, Stockfish::MOVE_NONE);
+        EXPECT_EQ(board.uci_move(BOARD_B, action.moveB), "f2f6");
+    }
+    JointActionCandidate action;
+    if (find(REQUIRE_MOVE_BOARD_A, action)) {
+        EXPECT_NE(action.moveA, Stockfish::MOVE_NONE);
+    }
+
+    // After ...Nxf6 the mate is shorter than the lead but the lead is short of
+    // the scan's horizon, which leaves the joint search's sat-board attempt to
+    // keep the requirement.
+    board.set(
+        "r2q1r2/ppp2pkp/3p4/2b1nP1N/2BpP3/8/PPP2PPP/R2Q1RK1[QPb] b - - 1 17|"
+        "r1bq3r/ppp2pkp/2n1pnN1/3pP3/3P4/2PB4/P1P3P1/R1B1K2R[PNNBppnb] "
+        "w KQ - 0 16");
+    const TimeState shortLead = TimeState::clocked(
+        Stockfish::BLACK, 7000, 900, 2127);
+    int ply = 0;
+    g_requiredMoveBoard = REQUIRE_MOVE_NONE;
+    ASSERT_TRUE(Agent::find_root_mate(
+        board, Stockfish::BLACK, shortLead, action, ply, 40000, {}));
+    EXPECT_EQ(action.moveA, Stockfish::MOVE_NONE);
+    g_requiredMoveBoard = REQUIRE_MOVE_BOARD_A;
+    if (Agent::find_root_mate(
+            board, Stockfish::BLACK, shortLead, action, ply, 40000, {})) {
+        EXPECT_NE(action.moveA, Stockfish::MOVE_NONE);
+    }
+
+    // A mate in one on board B stays playable: it is paired with a move on A.
+    board.set(
+        "4k3/8/8/8/8/8/8/4K3[] b - - 0 1|"
+        "6k1/5ppp/8/8/8/8/8/R3K3[] w - - 0 1");
+    ASSERT_TRUE(find(REQUIRE_MOVE_BOARD_A, action));
+    EXPECT_NE(action.moveA, Stockfish::MOVE_NONE);
+    EXPECT_EQ(board.uci_move(BOARD_B, action.moveB), "a1a8");
 }
 
 

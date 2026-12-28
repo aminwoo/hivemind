@@ -69,6 +69,7 @@ RequiredMoveBoard parseRequiredMoveBoard(const std::string& str) {
 
     if (lower == "a" || lower == "1") return REQUIRE_MOVE_BOARD_A;
     if (lower == "b" || lower == "2") return REQUIRE_MOVE_BOARD_B;
+    if (lower == "both") return REQUIRE_MOVE_BOTH;
     return REQUIRE_MOVE_NONE;  // Default
 }
 

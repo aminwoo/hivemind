@@ -50,6 +50,8 @@ struct JointActionRules {
     bool teamHasTimeAdvantage = false;
     bool boardACanMove = false;
     bool boardBCanMove = false;
+    /// Boards this team may not choose to pass on; see RequiredMoveBoard.
+    RequiredMoveBoard required = REQUIRE_MOVE_NONE;
 };
 
 inline bool is_joint_action_legal(const JointActionRules& rules,
@@ -65,11 +67,11 @@ inline bool is_joint_action_legal(const JointActionRules& rules,
     // turn, or on turn with no legal move) still has to stay legal, or the team
     // would be left with no action at all.
     if (sitsOnA && rules.boardACanMove
-        && g_requiredMoveBoard == REQUIRE_MOVE_BOARD_A) {
+        && (rules.required & REQUIRE_MOVE_BOARD_A)) {
         return false;
     }
     if (sitsOnB && rules.boardBCanMove
-        && g_requiredMoveBoard == REQUIRE_MOVE_BOARD_B) {
+        && (rules.required & REQUIRE_MOVE_BOARD_B)) {
         return false;
     }
     if (sitsOnA && sitsOnB) {
@@ -640,7 +642,8 @@ public:
                     const std::vector<float>& jointFactorsB = {},
                     size_t jointFactorRank = 0,
                     size_t jointPolicyTopK = 8,
-                    float jointResidualScale = 1.0f) {
+                    float jointResidualScale = 1.0f,
+                    RequiredMoveBoard required = REQUIRE_MOVE_NONE) {
         // Clear previous state
         sortedActionsA.clear();
         sortedActionsB.clear();
@@ -668,6 +671,7 @@ public:
         rules.boardAOnTurn = isAOnTurn;
         rules.boardBOnTurn = isBOnTurn;
         rules.teamHasTimeAdvantage = hasTimeAdvantage;
+        rules.required = required;
         auto hasRealMove = [](const std::vector<Stockfish::Move>& actions) {
             return std::any_of(actions.begin(), actions.end(),
                                [](Stockfish::Move move) { return move != Stockfish::MOVE_NONE; });
