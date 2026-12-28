@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 from hivemind.cli import build_engine
-from hivemind.network import DEFAULT_ONNX_PATH, for_cpu, for_this_machine
+from hivemind.network import DEFAULT_ONNX_PATH, SUPERSEDED_DEFAULTS, for_cpu, for_this_machine
 from hivemind.paths import PROJECT_ROOT
 
 # In order of preference: the TensorRT build runs on the GPU, while the ONNX
@@ -55,6 +55,22 @@ def build_default_engine():
         cuda_root=build_engine.environment_cuda_root() if tensorrt else None)
 
 
+def ensure_default_network():
+    """Downloads the default network when it is missing or is an earlier
+    release's. Any other file there is the user's own and is kept."""
+    from hivemind.cli.fetch_network import fetch_network, file_digest
+    if not DEFAULT_ONNX_PATH.is_file():
+        print("Downloading the default network.", file=sys.stderr, flush=True)
+        fetch_network()
+    elif file_digest(DEFAULT_ONNX_PATH) in SUPERSEDED_DEFAULTS:
+        print("Updating the default network to the current release.", file=sys.stderr, flush=True)
+        try:
+            fetch_network()
+        except (OSError, ValueError) as error:
+            print(f"Could not update the network ({error}); using the earlier one.",
+                  file=sys.stderr, flush=True)
+
+
 def default_model(backend=None):
     """The default network, converted for Core ML on macOS and to FP32 for an
     ONNX Runtime engine elsewhere, which runs it on the CPU."""
@@ -94,10 +110,8 @@ def main():
         except subprocess.CalledProcessError:
             sys.exit("Building the engine failed; see the output above and engine/README.md, "
                      "or pass --engine.")
-    if args.model is None and not DEFAULT_ONNX_PATH.is_file() and not args.dry_run:
-        from hivemind.cli.fetch_network import fetch_network
-        print("Downloading the default network.", file=sys.stderr, flush=True)
-        fetch_network()
+    if args.model is None and not args.dry_run:
+        ensure_default_network()
     model = args.model or default_model(engine_backend(engine))
 
     command = [str(engine)]
