@@ -1474,7 +1474,10 @@ void SearchThread::expand_leaf_node(Node* leaf,
     leaf->try_init_and_expand(actionsA, actionsB, priorsA, priorsB,
                               teamHasTimeAdvantage, boardAOnTurn, boardBOnTurn,
                               runtimeConfig, capturesA, capturesB,
-                              jointFactorsA, jointFactorsB, jointFactorRank);
+                              jointFactorsA, jointFactorsB, jointFactorRank,
+                              leaf->get_team_to_play()
+                                      == verdictTeam.value_or(root->get_team_to_play())
+                                  ? g_requiredMoveBoard : REQUIRE_MOVE_NONE);
     
     // Note: The first child created during try_init_and_expand doesn't have its
     // hash computed yet (would require board access). However, when that child
