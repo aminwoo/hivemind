@@ -33,14 +33,21 @@ SELFPLAY_ARCHIVE = f"{TWIN_REPOSITORY}-selfplay-archive"
 # SHA-256 values from the Hugging Face LFS metadata at each revision.
 ARTIFACTS = {
     "clock": Artifact("aminwoo/bughouse-twin-s-clock",
-                      "30995e780f192d56393cce94acdae234f25f6331", "twin-s-clock.onnx",
-                      "40b1f9b6c6e875a068372a6510d060d14acc5c85a8c88527d39d0194e12b2ab4"),
+                      "f1b66c470561697ba49b6476b0ee7a6d2bbd934a", "twin-s-clock.onnx",
+                      "f4ac25e32a993776f26b42d79cc5c1e48b77a16a13d1e2a2db30528f43c9af73"),
     "onnx": Artifact(TWIN_REPOSITORY, TWIN_REVISION, "twin-s-noattn.onnx",
                      "efef8ca12634a26d55f8d34313459d36ae1469411208384d5c5f636bc43742c2"),
     "checkpoint": Artifact(TWIN_REPOSITORY, TWIN_REVISION, "twin-s-noattn.pt",
                            "89d67816acf331f9141a8ebbffe379e16642de17fe06abdd78194f87939bc05e"),
 }
 DEFAULT_NETWORK_VARIANT = "clock"
+# Earlier pins of the default network. `hivemind engine` replaces a file that
+# is one of these with the current pin and leaves any other file alone. When
+# the pin moves, add the old hash here.
+SUPERSEDED_DEFAULTS = frozenset({
+    "6b34125d0e1294b64fe82e63e1295323fcf2712155a62b65d64e04092eb2eb9a",  # iteration 3
+    "40b1f9b6c6e875a068372a6510d060d14acc5c85a8c88527d39d0194e12b2ab4",  # iteration 10
+})
 DEFAULT_ONNX_PATH = MODEL_DIRECTORY / ARTIFACTS[DEFAULT_NETWORK_VARIANT].filename
 # The legacy training generator must stay paired with its published checkpoint.
 TWIN_ONNX_PATH = MODEL_DIRECTORY / ARTIFACTS["onnx"].filename
@@ -50,21 +57,28 @@ TWIN_CHECKPOINT_PATH = PROJECT_ROOT / "artifacts" / "distill" / "twin-s-noattn" 
 DESTINATIONS = {"checkpoint": TWIN_CHECKPOINT_PATH}
 
 
+def _is_current(converted, model):
+    """Whether a converted network exists and is no older than its source."""
+    return converted.is_file() and converted.stat().st_mtime_ns >= model.stat().st_mtime_ns
+
+
 def for_this_machine(model):
     """On macOS, the network rewritten so Core ML runs all of it on the GPU
-    (the outputs are identical), converted next to it on first use."""
+    (the outputs are identical), converted next to it on first use and
+    again when the network changes."""
     if sys.platform != "darwin":
         return model
     converted = model.with_name(f"{model.stem}-coreml{model.suffix}")
-    if not converted.is_file():
+    if not _is_current(converted, model):
         subprocess.run([sys.executable, str(COREML_CONVERTER), str(model), str(converted)], check=True)
     return converted
 
 
 def for_cpu(model):
     """The network converted to FP32 for ONNX Runtime's CPU provider, which
-    has no FP16 kernels, converted next to it on first use."""
+    has no FP16 kernels, converted next to it on first use and
+    again when the network changes."""
     converted = model.with_name(f"{model.stem}-fp32{model.suffix}")
-    if not converted.is_file():
+    if not _is_current(converted, model):
         subprocess.run([sys.executable, str(FP32_CONVERTER), str(model), str(converted)], check=True)
     return converted
