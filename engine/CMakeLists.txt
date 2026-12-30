@@ -168,7 +168,11 @@ if(HIVEMIND_BACKEND STREQUAL "tensorrt")
     set(CMAKE_BUILD_RPATH "${TensorRT_DIR}/lib;${CUDA_TOOLKIT_ROOT_DIR}/lib64;${CUDA_TOOLKIT_ROOT_DIR}/lib")
     set(CMAKE_INSTALL_RPATH "${TensorRT_DIR}/lib;${CUDA_TOOLKIT_ROOT_DIR}/lib64;${CUDA_TOOLKIT_ROOT_DIR}/lib")
 elseif(HIVEMIND_BACKEND STREQUAL "onnxruntime")
-    list(APPEND LIB_SOURCES src/nn/engine_ort.cc)
+    list(APPEND LIB_SOURCES src/nn/engine_ort.cc src/nn/openvino.cc)
+    # Where tools/fetch_openvino.py puts ONNX Runtime's OpenVINO plugin.
+    # Loaded only at run time, so it need not exist yet.
+    set_property(SOURCE src/nn/openvino.cc APPEND PROPERTY COMPILE_DEFINITIONS
+        HIVEMIND_OPENVINO_PLUGIN="${CMAKE_CURRENT_SOURCE_DIR}/../third_party/openvino/${CMAKE_SHARED_LIBRARY_PREFIX}onnxruntime_providers_openvino_plugin${CMAKE_SHARED_LIBRARY_SUFFIX}")
 
     # Prefer a vendored runtime (third_party/onnxruntime), fall back to the system.
     if(NOT ONNXRuntime_ROOT)

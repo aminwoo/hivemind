@@ -19,6 +19,8 @@ add_executable(
   test_mate_probe.cc
   test_mate_race.cc
   test_onnx_utils.cc
+  test_failover.cc
+  test_openvino.cc
   test_uci.cc
   test_tournament.cc
   test_node_concurrency.cc

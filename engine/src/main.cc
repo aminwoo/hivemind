@@ -2,6 +2,7 @@
 #include "environment/constants.h"
 #include "common/globals.h"
 #include "nn/engine.h"
+#include "nn/failover.h"
 #include "nn/onnx_utils.h"
 #include "nn/embedded_files.h"
 #include "tools/benchmark.h"
@@ -22,6 +23,8 @@
 #include "Fairy-Stockfish/src/types.h"
 #include <iostream>
 #include "nn/backend_compat.h"
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -177,7 +180,7 @@ void printUsage(const char* progName) {
     cout << "      as if sitting whenever ahead were permanent, as a pre-clock engine does)" << endl;
 }
 
-int main(int argc, char* argv[]) {
+static int run(int argc, char* argv[]) {
     // Model discovery must be relative to the executable for release bundles;
     // chess GUIs commonly launch engines with an unrelated working directory.
     Stockfish::CommandLine::init(argc, argv);
@@ -700,4 +703,18 @@ int main(int argc, char* argv[]) {
         return EXIT_FAILURE;
     }
     uci.loop();
+    return EXIT_SUCCESS;
+}
+
+int main(int argc, char* argv[]) {
+    const int status = run(argc, argv);
+    if (hm::FailedDevices::any()) {
+        // Static destructors would unload the failed device's driver, which
+        // can crash or never return.
+        std::cout.flush();
+        std::cerr.flush();
+        std::fflush(nullptr);
+        std::_Exit(status);
+    }
+    return status;
 }

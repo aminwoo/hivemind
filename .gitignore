@@ -217,5 +217,5 @@ __marimo__/
 
 /artifacts/
 /data/
-# Vendored inference runtimes fetched by tools/fetch_onnxruntime.py
+# Vendored inference runtimes fetched by tools/fetch_onnxruntime.py and fetch_openvino.py
 third_party/

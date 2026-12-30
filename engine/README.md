@@ -47,7 +47,7 @@ The engine builds against either of two backends, selected with
 | -------------------- | ------------------------------------- | ---------------------------------------------- |
 | Requires             | CUDA 13+, TensorRT 10.14+, NVIDIA GPU | ONNX Runtime                                   |
 | Platforms            | Linux / Windows + NVIDIA              | Linux / macOS / Windows                        |
-| Runs the network on  | NVIDIA GPU                            | CPU; Apple GPU through Core ML on macOS        |
+| Runs the network on  | NVIDIA GPU                            | CPU; Apple GPU through Core ML on macOS; Intel GPU through OpenVINO |
 | Precision            | FP16                                  | CPU: FP32 recommended; Core ML: FP16 network   |
 | Redistributable size | ~2 GB                                 | ~85 MB uncompressed                            |
 
@@ -150,6 +150,51 @@ search's nps instead:
 
 The GPU may also prefer larger batches than the default of 8; try
 `--batch-size 16` and `32`.
+
+### Running on an Intel GPU (Linux, Windows)
+
+**Experimental, and off by default.** On the one machine tested, a Meteor Lake
+laptop on Linux, the GPU hung within minutes with kernel 7.3.4 and GuC firmware
+70.53.0. With 7.3.10 and 70.83.0 a 30-minute run had no hang. After a hang the
+engine finishes the search on the CPU, without the GPU's speed for the rest of
+the game.
+
+The same build can run the network on an Intel GPU through ONNX Runtime's
+OpenVINO plugin, which it loads at run time:
+
+```bash
+python3 tools/fetch_openvino.py             # into third_party/openvino
+HIVEMIND_OPENVINO=gpu ./engine/build-ort/hivemind --model model-fp32.onnx
+```
+
+The GPU also needs Intel's OpenCL driver: `intel-opencl-icd` on Debian and
+Ubuntu, `intel-opencl` on Fedora; on Windows it comes with the graphics
+driver. Use the FP32 network, as on the CPU; OpenVINO runs it in FP16. The
+engine then reports `info string backend ONNX Runtime (OpenVINO <device>)`.
+
+| Variable                    | Meaning                                                      |
+| --------------------------- | ------------------------------------------------------------ |
+| `HIVEMIND_OPENVINO`         | `gpu`; `gpu.1` for the second of several; `off` (default)    |
+| `HIVEMIND_OPENVINO_LIBRARY` | The plugin's library, if not the one in `third_party/openvino` |
+
+When the plugin, the driver or the GPU is missing, the engine says so in an
+`info string warning` and uses the CPU. It does the same when the GPU reports
+an error or takes over 2 s for a batch (a little more for large batches),
+repeats that batch on the CPU, and stays there until it is restarted. One case
+it cannot handle: if the GPU fails while the network is loading, OpenVINO may
+end the process.
+
+On Linux the engine also turns off direct submission in Intel's compute
+runtime. With the `i915` kernel driver, that mode can hang the GPU after the
+kernel has reclaimed memory
+([intel/compute-runtime#1058](https://github.com/intel/compute-runtime/issues/1058)).
+Set `EnableDirectSubmission=1` to keep it on, for example with a runtime that
+has the fix.
+
+On a Core Ultra 7 165H, 1.5 s searches of four positions reached 530-1,130
+nodes on the CPU and 4,100-5,300 on its integrated Arc GPU at the default
+batch of 8, and 8,200-10,900 at `--batch-size 32`. Playing strength has not
+been measured.
 
 ### Building the TensorRT backend
 
