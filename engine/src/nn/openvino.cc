@@ -19,6 +19,18 @@ std::filesystem::path plugin_library() {
     return std::filesystem::absolute(library);
 }
 
+/// Turns off direct submission in Intel's compute runtime. With it, on the i915
+/// kernel driver, GPU memory the kernel evicted when RAM ran short may not be
+/// mapped again, and the next batch hangs the GPU:
+/// https://github.com/intel/compute-runtime/issues/1058. The runtime reads
+/// these variables when it loads; one the user has set keeps its value.
+void disable_direct_submission() {
+#ifdef __linux__
+    setenv("NEOReadDebugKeys", "1", 0);
+    setenv("EnableDirectSubmission", "0", 0);
+#endif
+}
+
 /// Loads the plugin, once per process.
 void register_plugin(Ort::Env& env) {
     static const bool registered = [&env] {
@@ -27,6 +39,7 @@ void register_plugin(Ort::Env& env) {
             throw std::runtime_error("no plugin at " + library.string()
                                      + "; run tools/fetch_openvino.py");
         }
+        disable_direct_submission();
         env.RegisterExecutionProviderLibrary("openvino", library.native());
         return true;
     }();

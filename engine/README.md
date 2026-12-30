@@ -154,9 +154,10 @@ The GPU may also prefer larger batches than the default of 8; try
 ### Running on an Intel GPU (Linux, Windows)
 
 **Experimental, and off by default.** On the one machine tested, a Meteor Lake
-laptop on Linux, the GPU hung in most runs, usually within minutes. The engine
-then finishes the search on the CPU, but do not count on the GPU's speed for a
-whole game.
+laptop on Linux, the GPU hung within minutes with kernel 7.3.4 and GuC firmware
+70.53.0. With 7.3.10 and 70.83.0 a 30-minute run had no hang. After a hang the
+engine finishes the search on the CPU, without the GPU's speed for the rest of
+the game.
 
 The same build can run the network on an Intel GPU through ONNX Runtime's
 OpenVINO plugin, which it loads at run time:
@@ -182,6 +183,13 @@ an error or takes over 2 s for a batch (a little more for large batches),
 repeats that batch on the CPU, and stays there until it is restarted. One case
 it cannot handle: if the GPU fails while the network is loading, OpenVINO may
 end the process.
+
+On Linux the engine also turns off direct submission in Intel's compute
+runtime. With the `i915` kernel driver, that mode can hang the GPU after the
+kernel has reclaimed memory
+([intel/compute-runtime#1058](https://github.com/intel/compute-runtime/issues/1058)).
+Set `EnableDirectSubmission=1` to keep it on, for example with a runtime that
+has the fix.
 
 On a Core Ultra 7 165H, 1.5 s searches of four positions reached 530-1,130
 nodes on the CPU and 4,100-5,300 on its integrated Arc GPU at the default
